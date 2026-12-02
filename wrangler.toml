@@ -1,4 +1,4 @@
-name = "zerynx-bot-platform"
+name = "bot"
 main = "src/index.js"
 compatibility_date = "2026-11-26"
 workers_dev = true
@@ -21,7 +21,7 @@ binding = "BOT_STATE"
 id = "d474379e9460412daef0785ad179d21b"
 
 [vars]
-VLESS_HOST = "zerynx-bot-platform.hello-hello-2026.workers.dev"
+VLESS_HOST = "bot.i-am-no-one.workers.dev"
 
 [triggers]
 crons = ["0 5 * * *"]

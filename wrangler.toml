@@ -1,0 +1,48 @@
+name = "zerynx-bot-platform"
+main = "src/index.js"
+compatibility_date = "2026-11-26"
+workers_dev = true
+
+[observability]
+enabled = true
+head_sampling_rate = 0.1
+
+[[d1_databases]]
+binding = "DB"
+database_name = "zerynx_bot_db"
+database_id = "f3c6f944-785d-4c66-99e4-9ef11a97812a"
+migrations_dir = "migrations"
+
+[ai]
+binding = "Cyber_AI"
+
+[[kv_namespaces]]
+binding = "BOT_STATE"
+id = "ec7f9bc768484cd0911b5a465da86156"
+
+[vars]
+VLESS_HOST = "zerynx-bot-platform.hello-hello-2026.workers.dev"
+
+[triggers]
+crons = ["0 5 * * *"]
+
+# Bind a KV namespace as BOT_STATE in Cloudflare for sessions and shared application state.
+# Minute rate limits always use atomic D1 counters to remain correct across concurrent Worker isolates.
+# If KV is not bound, the platform falls back to the D1-backed zerynx_kv_state compatibility store.
+# Required Cloudflare secrets: BOT_TOKEN, ADMIN_SETUP_TOKEN.
+# Recommended secret: TELEGRAM_WEBHOOK_SECRET.
+# Worker-native VLESS: set VLESS_SECRET (random 32+ chars) to enable VLESS; Trojan remains available without it.
+# Required hostname for native engines and owner subscriptions: VLESS_HOST (hostname only, no scheme/path).
+# Optional: SUBSCRIPTION_HOST (defaults to VLESS_HOST).
+
+# Worker-native Trojan is available at /trojan with VLESS_HOST; VLESS at /vless additionally requires VLESS_SECRET.
+# For the six-link VLESS/VMess/Shadowsocks/Trojan mix, configure PANEL_API_URL and the panel admin secrets.
+# Keep secrets out of this file; use `wrangler secret put` or the Cloudflare dashboard.
+# Workers do not provide arbitrary inbound TCP/UDP listeners; VMess and UDP require a compatible backend.
+
+# SQL migrations are bundled as text so a fresh D1 database can self-initialize
+# on the first / or /health request (and before the first Telegram webhook).
+[[rules]]
+type = "Text"
+globs = ["**/*.sql"]
+fallthrough = true

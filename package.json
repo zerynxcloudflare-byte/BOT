@@ -1,0 +1,15 @@
+{
+  "name": "zerynx-bot-platform",
+  "version": "4.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node --check src/index.js && node --check src/legacy-bot.js && node --check src/features/bot-features.js && node --check src/features/extended-platform.js && node --check src/features/engagement.js && node --check src/features/admin-panel.js && node --check src/platform/config-capacity.js && node --check src/features/owner-config.js && node --check src/platform/retry.js && node --check src/web/speed-test.js && node --check src/platform/errors.js && node --check src/features/vpn-service.js && node --check src/features/vless-engine.js && node --check src/features/nova-subscription.js && node --check src/platform/schema-bootstrap.js && node --check src/features/trojan-engine.js",
+    "test": "node --test",
+    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "build": "wrangler deploy --dry-run --outdir .wrangler-dry-run"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

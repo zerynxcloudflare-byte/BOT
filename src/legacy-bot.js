@@ -1088,19 +1088,36 @@ async function handleMessage(env,m) {
     return;
   }
   if(text==='/id') { await sendText(env,chatId,`🆔 شناسه تلگرام: <code>${u.id}</code>`,{parse_mode:'HTML'}); return; }
-  const setAdminMatch=text.match(/^\/(?:setadmin|set_admin)\s+(.+)$/i)||text.match(/^SET_ADMIN\s+(.+)$/i);
+  // Accept a setup token even if Telegram/client inserts line breaks while pasting it.
+  // Whitespace is ignored on both sides; the secret itself must otherwise match exactly.
+  const setAdminMatch=text.match(/^\/(?:setadmin|set_admin)(?:@[A-Za-z0-9_]+)?[ \t]+([\s\S]+)$/i)||text.match(/^SET_ADMIN[ \t]+([\s\S]+)$/i);
   if(setAdminMatch) {
-    const existingAdmin=await env.BOT_STATE.get('ADMIN_ID');
-    if(existingAdmin) {
-      await sendText(env,chatId,String(existingAdmin)===String(u.id)
-        ?'✅ این حساب از قبل ادمین اصلی است. از دکمه پنل مدیریت استفاده کن.'
-        :'🔒 ادمین اصلی قبلاً تنظیم شده است؛ این دستور دیگر قابل استفاده نیست.');
-      return;
+    try {
+      const existingAdmin=await env.BOT_STATE.get('ADMIN_ID');
+      if(existingAdmin) {
+        await sendText(env,chatId,String(existingAdmin)===String(u.id)
+          ?'✅ این حساب از قبل ادمین اصلی است. از دکمه پنل مدیریت استفاده کن.'
+          :'🔒 ادمین اصلی قبلاً تنظیم شده است؛ این دستور دیگر قابل استفاده نیست.');
+        return;
+      }
+      const normalizeSetupToken=value=>String(value??'').replace(/\s+/g,'');
+      const expected=normalizeSetupToken(env.ADMIN_SETUP_TOKEN);
+      const provided=normalizeSetupToken(setAdminMatch[1]);
+      if(!expected) {
+        await sendText(env,chatId,'❌ Secret با نام ADMIN_SETUP_TOKEN در تنظیمات Worker تنظیم نشده است.');
+        return;
+      }
+      if(!provided||provided!==expected) {
+        await sendText(env,chatId,'❌ توکن راه‌اندازی ادمین معتبر نیست. مقدار Secret را در Cloudflare بررسی کن.');
+        return;
+      }
+      await env.BOT_STATE.put('ADMIN_ID',String(u.id));
+      console.info('ZERYNX_ADMIN_SETUP_COMPLETED');
+      await sendText(env,chatId,'✅ ادمین اصلی ZERYNX ثبت شد.\nاکنون دسترسی کامل پنل مدیریت، توزیع کانفیگ و مدیریت Worker فعال است.',{reply_markup:keyboard(true)});
+    } catch(error) {
+      console.error('ZERYNX_ADMIN_SETUP_FAILED',String(error?.message||error).slice(0,300));
+      await sendText(env,chatId,'⚠️ توکن تأیید شد، اما ثبت ادمین در فضای ذخیره‌سازی ناموفق بود. لاگ Worker را با شناسه ZERYNX_ADMIN_SETUP_FAILED بررسی کن.').catch(()=>{});
     }
-    const provided=setAdminMatch[1].trim();
-    if(!env.ADMIN_SETUP_TOKEN||provided!==env.ADMIN_SETUP_TOKEN) { await sendText(env,chatId,'❌ توکن راه‌اندازی ادمین معتبر نیست.'); return; }
-    await env.BOT_STATE.put('ADMIN_ID',String(u.id));
-    await sendText(env,chatId,'✅ ادمین اصلی ZERYNX ثبت شد.\nاکنون دسترسی کامل پنل مدیریت، توزیع کانفیگ و مدیریت Worker فعال است.',{reply_markup:keyboard(true)});
     return;
   }
   if(await z36AdminCommand(env,m,text)) return;

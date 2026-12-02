@@ -9,8 +9,8 @@ head_sampling_rate = 0.1
 
 [[d1_databases]]
 binding = "DB"
-database_name = "zerynx_bot_db"
-database_id = "f3c6f944-785d-4c66-99e4-9ef11a97812a"
+database_name = "zerynx-db"
+database_id = "c11646a7-0d77-4158-bd9a-e4df57c81853"
 migrations_dir = "migrations"
 
 [ai]
@@ -18,7 +18,7 @@ binding = "Cyber_AI"
 
 [[kv_namespaces]]
 binding = "BOT_STATE"
-id = "ec7f9bc768484cd0911b5a465da86156"
+id = "d474379e9460412daef0785ad179d21b"
 
 [vars]
 VLESS_HOST = "zerynx-bot-platform.hello-hello-2026.workers.dev"

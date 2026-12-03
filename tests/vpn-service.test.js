@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createVpnService, getActiveVpnConfigs, setVpnServiceAccess, validateRawConfigs } from "../src/features/vpn-service.js";
+import { createVpnService, getActiveService, getActiveVpnConfigs, setVpnServiceAccess, validateRawConfigs } from "../src/features/vpn-service.js";
 import { createWorkerVlessConfigs, revokeVlessCredentials, TUNNEL_BUFFER_LIMIT as VLESS_BUFFER_LIMIT, WEBSOCKET_DRAIN_HIGH_WATER as VLESS_DRAIN_HIGH_WATER, shouldPauseWebSocketSend as vlessShouldPause } from "../src/features/vless-engine.js";
 import { sha224Hex, createWorkerTrojanConfigs, revokeTrojanCredentials, TUNNEL_BUFFER_LIMIT as TROJAN_BUFFER_LIMIT, WEBSOCKET_DRAIN_HIGH_WATER as TROJAN_DRAIN_HIGH_WATER, shouldPauseWebSocketSend as trojanShouldPause } from "../src/features/trojan-engine.js";
 import { createAdminVlessService } from "../src/features/vpn-service.js";
@@ -346,4 +346,51 @@ test("primary admin can disable and re-enable every native credential for one us
   assert.equal(values.get("ZERYNX_VPN_ACCESS:"+USER_ID),"1");
   assert.equal(values.get("ZERYNX_VLESS_CREDENTIAL:vless-id").enabled,true);
   assert.equal(values.get("ZERYNX_TROJAN_CREDENTIAL:trojan-hash").enabled,true);
+});
+
+test("recognizes legacy manual config deliveries as active services with an hourly expiry", async () => {
+  const expiry=Math.floor(Date.now()/1000)+3600;
+  const DB={
+    prepare(sql){
+      return {
+        bind(){return this;},
+        async first(){
+          if(sql.includes("FROM zerynx_vpn_services")) return null;
+          if(sql.includes("FROM zerynx_config_deliveries")) return {
+            telegram_id:USER_ID,panel_user_id:null,expires_at:expiry,status:"active",request_key:"config:"+USER_ID+":77"
+          };
+          return null;
+        }
+      };
+    }
+  };
+  const service=await getActiveService(DB,USER_ID);
+  assert.equal(service?.status,"active");
+  assert.equal(service?.panel_user_id,null);
+  assert.equal(service?.expires_at,expiry);
+  assert.ok(service?.request_key.startsWith("config:"));
+});
+
+test("manual service access can be disabled without native credentials or a panel backend", async () => {
+  const expiry=Math.floor(Date.now()/1000)+3600;
+  const stored=new Map();
+  const DB={
+    prepare(sql){
+      return {
+        bind(){return this;},
+        async first(){
+          if(sql.includes("FROM zerynx_vpn_services")) return {
+            telegram_id:USER_ID,panel_user_id:null,expires_at:expiry,status:"active",request_key:"config:"+USER_ID+":78"
+          };
+          return null;
+        }
+      };
+    }
+  };
+  const env={DB,BOT_STATE:{
+    async put(key,value){stored.set(key,value);},
+    async get(key){return stored.get(key)||null;}
+  }};
+  assert.equal(await setVpnServiceAccess(env,USER_ID,false),true);
+  assert.equal(stored.get("ZERYNX_VPN_ACCESS:"+USER_ID),"0");
 });

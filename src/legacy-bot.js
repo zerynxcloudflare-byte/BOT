@@ -125,6 +125,28 @@ async function ensureUser(env, u) {
     ON CONFLICT(telegram_id) DO UPDATE SET username=excluded.username, first_name=excluded.first_name, updated_at=${nowSql()}`)
     .bind(String(u.id), u.username || null, u.first_name || null).run();
 }
+async function notifyNewUserToOwner(env,u,message) {
+  const id=String(u?.id||"");
+  if(!id||u?.is_bot) return;
+  const noticeKey="ZERYNX_NEW_USER_NOTICE:"+id;
+  if(await env.BOT_STATE?.get(noticeKey).catch(()=>null)) return;
+  const ownerId=await env.BOT_STATE?.get("ADMIN_ID").catch(()=>null);
+  if(!ownerId) return;
+  const timestamp=Number(message?.date)||Math.floor(Date.now()/1000);
+  const joinedAt=new Date(timestamp*1000).toLocaleString("fa-IR",{
+    timeZone:"Asia/Tehran",dateStyle:"full",timeStyle:"medium"
+  });
+  const fullName=[u.first_name,u.last_name].filter(Boolean).join(" ")||"—";
+  const username=u.username?"@"+u.username:"ندارد";
+  const notice="🆕 <b>کاربر جدید وارد ربات شد</b>\n\n"+
+    "👤 نام: "+html(fullName)+"\n"+
+    "🔗 یوزرنیم: "+html(username)+"\n"+
+    "🆔 شناسه تلگرام: <code>"+html(id)+"</code>\n"+
+    "📅 روز و ساعت اولین ورود: "+html(joinedAt)+"\n"+
+    "🕰 منطقه زمانی: تهران";
+  await sendText(env,ownerId,notice,{parse_mode:"HTML"});
+  await env.BOT_STATE?.put(noticeKey,"1");
+}
 async function getUser(env, id) { return env.DB.prepare('SELECT * FROM users WHERE telegram_id=?').bind(String(id)).first(); }
 async function logTx(env, sender, receiver, amount, type, ref = null) {
   return env.DB.prepare('INSERT INTO zp_transactions_v34 (sender_id, receiver_id, amount, type, reference_id) VALUES (?, ?, ?, ?, ?)')
@@ -1037,6 +1059,10 @@ async function handleMessage(env,m) {
   if(m.chat.type==='group'||m.chat.type==='supergroup') { if(!text) return; await groupMessage(env,m); return; }
   if(m.chat.type!=='private') return;
   const u=m.from, chatId=m.chat.id; await ensureUser(env,u);
+  if(text.startsWith("/start")){
+    try { await notifyNewUserToOwner(env,u,m); }
+    catch(error) { console.warn("ZERYNX_NEW_USER_NOTIFICATION_FAILED",String(error?.message||error).slice(0,180)); }
+  }
   if(await isAdmin(env,u.id)) {
     const messageWizardRaw = await env.BOT_STATE.get(`ADMIN_MESSAGE_WIZARD:${u.id}`);
     if(messageWizardRaw) {

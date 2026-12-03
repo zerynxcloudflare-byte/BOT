@@ -119,11 +119,14 @@ function nowSql() { return "strftime('%Y-%m-%dT%H:%M:%fZ','now')"; }
 
 // ---- D1 users / transactions ----
 async function ensureUser(env, u) {
-  if (!u?.id || u.is_bot) return;
-  await env.DB.prepare(`INSERT INTO users (telegram_id, username, first_name, zp_balance)
-    VALUES (?, ?, ?, 50000)
-    ON CONFLICT(telegram_id) DO UPDATE SET username=excluded.username, first_name=excluded.first_name, updated_at=${nowSql()}`)
-    .bind(String(u.id), u.username || null, u.first_name || null).run();
+  if (!u?.id || u.is_bot) return false;
+  const inserted=await env.DB.prepare("INSERT OR IGNORE INTO users (telegram_id,username,first_name,zp_balance) VALUES (?,?,?,50000)")
+    .bind(String(u.id),u.username||null,u.first_name||null).run();
+  if(!inserted.meta?.changes) {
+    await env.DB.prepare(`UPDATE users SET username=?,first_name=?,updated_at=${nowSql()} WHERE telegram_id=?`)
+      .bind(u.username||null,u.first_name||null,String(u.id)).run();
+  }
+  return Boolean(inserted.meta?.changes);
 }
 async function notifyNewUserToOwner(env,u,message) {
   const id=String(u?.id||"");
@@ -1058,8 +1061,8 @@ async function handleMessage(env,m) {
   const text=(m.text||'').trim();
   if(m.chat.type==='group'||m.chat.type==='supergroup') { if(!text) return; await groupMessage(env,m); return; }
   if(m.chat.type!=='private') return;
-  const u=m.from, chatId=m.chat.id; await ensureUser(env,u);
-  if(text.startsWith("/start")){
+  const u=m.from, chatId=m.chat.id; const isNewUser=await ensureUser(env,u);
+  if(isNewUser&&text.startsWith("/start")){
     try { await notifyNewUserToOwner(env,u,m); }
     catch(error) { console.warn("ZERYNX_NEW_USER_NOTIFICATION_FAILED",String(error?.message||error).slice(0,180)); }
   }

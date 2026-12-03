@@ -200,6 +200,11 @@ async function buyConfig(env, q) {
   const existingService=await getActiveService(env.DB,userId);
   const serviceActive=existingService?.status==="active"&&(Number(existingService.expires_at)===0||Number(existingService.expires_at)>now);
   if(serviceActive){
+    const access=await env.BOT_STATE?.get("ZERYNX_VPN_ACCESS:"+userId).catch(()=>null);
+    if(access==="0"){
+      await tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:"دسترسی سرویس توسط مدیر قطع شده است.",show_alert:true});
+      return;
+    }
     const expiry=Number(existingService.expires_at)===0?"بدون انقضا":new Date(Number(existingService.expires_at)*1000).toLocaleString("fa-IR",{timeZone:"Asia/Tehran"});
     if(String(existingService.request_key||"").startsWith("config:")){
       const prior=await env.DB.prepare("SELECT config_snapshot,config_version FROM zerynx_config_deliveries WHERE request_key=? AND status='delivered'").bind(existingService.request_key).first();
@@ -359,6 +364,11 @@ async function buyVpnConfig(env, q) {
   if(!chatId || q.message?.chat?.type!=="private" || !userId) return;
   const active=await getActiveService(env.DB,userId);
   if(active?.status==="active" && (Number(active.expires_at)===0 || Number(active.expires_at)>Math.floor(Date.now()/1000))){
+    const access=await env.BOT_STATE?.get("ZERYNX_VPN_ACCESS:"+userId).catch(()=>null);
+    if(access==="0"){
+      await tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:"دسترسی سرویس توسط مدیر قطع شده است.",show_alert:true});
+      return;
+    }
     await tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:"سرویس فعال قبلی پیدا شد؛ کانفیگ‌ها دوباره ارسال می‌شوند."});
     let configs=null;
     try{configs=await getActiveVpnConfigs(env,userId,active.expires_at);}

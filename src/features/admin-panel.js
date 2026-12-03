@@ -179,13 +179,25 @@ async function userDetail(env, chatId, messageId, id) {
     return;
   }
   let banned = false, activity = null, vpnService = null, vpnAccess = true;
-  try { vpnService = await env.DB.prepare("SELECT telegram_id,expires_at,status,panel_user_id FROM zerynx_vpn_services WHERE telegram_id=?").bind(String(id)).first(); } catch {}
+  try { vpnService = await env.DB.prepare("SELECT telegram_id,expires_at,status,panel_user_id,request_key FROM zerynx_vpn_services WHERE telegram_id=?").bind(String(id)).first(); } catch {}
+  if (!vpnService) {
+    try {
+      vpnService = await env.DB.prepare(
+        "SELECT d.telegram_id,NULL AS panel_user_id,"+
+        "CAST(strftime('%s',d.created_at) AS INTEGER)+COALESCE(c.validity_hours,48)*3600 AS expires_at,"+
+        "'active' AS status,d.request_key FROM zerynx_config_deliveries d "+
+        "LEFT JOIN zerynx_config c ON c.id=1 WHERE d.telegram_id=? AND d.status='delivered' ORDER BY d.id DESC LIMIT 1"
+      ).bind(String(id)).first();
+    } catch {}
+  }
   if (vpnService) {
     const access = await env.BOT_STATE.get("ZERYNX_VPN_ACCESS:" + String(id)).catch(() => null);
     vpnAccess = access !== "0";
   }
   const ownerCanManageVpn = await canManage(env, chatId);
-  const vpnServiceValid = vpnService?.status === "active" && (Number(vpnService.expires_at) === 0 || Number(vpnService.expires_at) > Math.floor(Date.now()/1000));
+  const vpnNow=Math.floor(Date.now()/1000);
+  const vpnServiceValid = vpnService?.status === "active" && (Number(vpnService.expires_at) === 0 || Number(vpnService.expires_at) > vpnNow);
+  const vpnServiceExpired = vpnService?.status === "active" && Number(vpnService.expires_at)>0 && Number(vpnService.expires_at)<=vpnNow;
   try { banned = Number((await env.DB.prepare("SELECT is_active FROM zerynx_bans WHERE telegram_id=?").bind(String(id)).first())?.is_active || 0) === 1; } catch {}
   try { activity = await env.DB.prepare("SELECT COALESCE(SUM(messages),0) messages,COALESCE(SUM(ai_requests),0) ai_requests,COALESCE(SUM(mines_games),0) mines_games,MAX(activity_date) last_day FROM zerynx_user_activity WHERE telegram_id=?").bind(String(id)).first(); } catch {}
   await env.BOT_STATE.put("ZADMIN_TARGET:" + chatId, String(id), { expirationTtl: STATE_TTL });
@@ -194,7 +206,7 @@ async function userDetail(env, chatId, messageId, id) {
     "\nشناسه: <code>" + esc(user.telegram_id) + "</code>" +
     "\nموجودی: <b>" + Number(user.zp_balance || 0).toLocaleString("en-US") + " ZP</b>" +
     "\nوضعیت: " + (banned ? "⛔ مسدود" : "🟢 فعال") +
-    "\nوضعیت کانفیگ: " + (vpnServiceValid ? (vpnAccess ? "فعال" : "دسترسی قطع‌شده") : "کانفیگ فعال ندارد") +
+    "\nوضعیت کانفیگ: " + (vpnServiceValid ? (vpnAccess ? "فعال" : "دسترسی قطع‌شده") : vpnServiceExpired ? "منقضی شده" : "کانفیگ فعال ندارد") +
     "\nعضویت: " + esc(user.created_at || "—") +
     "\nآخرین فعالیت: " + esc(activity?.last_day || user.updated_at || "—") +
     "\nپیام‌های ثبت‌شده: " + Number(activity?.messages || 0) + "\nدرخواست‌های AI: " + Number(activity?.ai_requests || 0) + "\nبازی‌ها: " + Number(activity?.mines_games || 0);
@@ -449,7 +461,15 @@ async function aiPanel(env,chatId,messageId) {
 async function vpnUsersPage(env, chatId, messageId, page=0) {
   page=Math.max(0,Math.min(MAX_PAGE,Number(page)||0));
   const size=8,offset=page*size;
-  const rows=(await env.DB.prepare("SELECT u.telegram_id,u.username,u.first_name,s.status,s.expires_at FROM users u LEFT JOIN zerynx_vpn_services s ON s.telegram_id=u.telegram_id ORDER BY CASE WHEN s.status='active' THEN 0 ELSE 1 END,u.updated_at DESC LIMIT ? OFFSET ?").bind(size+1,offset).all()).results||[];
+  const rows=(await env.DB.prepare(
+    "SELECT u.telegram_id,u.username,u.first_name,"+
+    "COALESCE(s.status,CASE WHEN md.id IS NOT NULL THEN 'active' END) AS status,"+
+    "COALESCE(s.expires_at,CASE WHEN md.id IS NOT NULL THEN CAST(strftime('%s',md.created_at) AS INTEGER)+COALESCE(c.validity_hours,48)*3600 END) AS expires_at "+
+    "FROM users u LEFT JOIN zerynx_vpn_services s ON s.telegram_id=u.telegram_id "+
+    "LEFT JOIN zerynx_config_deliveries md ON md.id=(SELECT MAX(d.id) FROM zerynx_config_deliveries d WHERE d.telegram_id=u.telegram_id AND d.status='delivered') "+
+    "LEFT JOIN zerynx_config c ON c.id=1 "+
+    "ORDER BY CASE WHEN COALESCE(s.status,CASE WHEN md.id IS NOT NULL THEN 'active' END)='active' THEN 0 ELSE 1 END,u.updated_at DESC LIMIT ? OFFSET ?"
+  ).bind(size+1,offset).all()).results||[];
   const more=rows.length>size; rows.length=Math.min(rows.length,size);
   const now=Math.floor(Date.now()/1000);
   const states=await Promise.all(rows.map(async u=>{

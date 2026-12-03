@@ -169,7 +169,7 @@ async function showConfig(env, chatId) {
     const backendNote = hasPanelBackend
       ? "موتور پنل خارجی فعال است."
       : "موتور داخلی Cloudflare Worker فعال است؛ VMess و Shadowsocks بدون پنل خارجی ارائه نمی‌شوند.";
-    return send(env, chatId, "📡 <b>ZERYNX VPN</b>\n\n"+protocolDescription+"\n"+backendNote+"\nاعتبار: ۴۸ ساعت\nمحدودیت: هر کاربر یک سرویس فعال\nهزینه تحویل موفق: <b>20,000 ZP</b>\n\nکانفیگ‌ها به‌صورت خصوصی در همین بات ارسال می‌شوند.",
+    return send(env, chatId, "📡 <b>ZERYNX VPN</b>\n\n"+protocolDescription+"\n"+backendNote+"\nاعتبار: طبق مدت تنظیم‌شده توسط مدیر\nمحدودیت: هر کاربر یک سرویس فعال\nهزینه تحویل موفق: <b>20,000 ZP</b>\n\nکانفیگ‌ها به‌صورت خصوصی در همین بات ارسال می‌شوند.",
       { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "📥 دریافت ۶ کانفیگ · 20,000 ZP", callback_data: "config:buy" }]] } });
   }
   const row = await env.DB.prepare("SELECT version,updated_at,display_name,validity_hours FROM zerynx_config WHERE id=1 AND is_active=1").first();
@@ -390,13 +390,14 @@ async function buyVpnConfig(env, q) {
   const progress=await send(env,chatId,"⏳ لطفاً ۱۵ ثانیه برای ساخت کانفیگ صبر کنید.");
   let service=null, charged=false;
   try {
-    await editProgress(env,chatId,progress?.message_id,"⏳ مرحله ۲/۴ · ساخت سرویس ۴۸ ساعته و دریافت ۶ کانفیگ...");
+    await editProgress(env,chatId,progress?.message_id,"⏳ مرحله ۲/۴ · ساخت سرویس با مدت اعتبار تنظیم‌شده توسط مدیر و دریافت ۶ کانفیگ...");
     service=await createVpnService(env,userId,q.from?.username||q.from?.first_name||"user");
     if(service.alreadyActive){
       await releaseDailyConfig(env.DB,"vpn:"+userId+":"+String(q.id)).catch(()=>{});
       await editProgress(env,chatId,progress?.message_id,"⚠️ سرویس فعال قبلی شناسایی شد؛ سرویس جدید ساخته نشد.");
       return;
     }
+    const validityHours=Math.max(1,Math.min(720,Number(service.validityHours)||48));
     if(!adminBuyer){
       const key=`vpn-config:${userId}:${q.id}`;
       const debit=await env.DB.batch([
@@ -427,7 +428,7 @@ async function buyVpnConfig(env, q) {
     if(group.length)groups.push(group.join("\n\n"));
     for(let i=0;i<groups.length;i++){
       const header=`🔐 <b>ZERYNX VPN · تحویل سرویس (${i+1}/${groups.length})</b>\n\n`;
-      const footer=i===groups.length-1?`\n\n🌐 ترافیک: TCP؛ UDP در موتور Worker پشتیبانی نمی‌شود\n⏱ اعتبار: ۴۸ ساعت\n🗓 انقضا: ${esc(expiry)}\n💎 هزینه: ${adminBuyer?"رایگان ویژه ادمین":fmt(CONFIG_PRICE)+" ZP"}\n\n⚠️ این کانفیگ‌ها خصوصی هستند؛ آن‌ها را در اختیار دیگران قرار نده.`:"";
+      const footer=i===groups.length-1?`\n\n🌐 ترافیک: TCP؛ UDP در موتور Worker پشتیبانی نمی‌شود\n⏱ اعتبار: ${validityHours} ساعت\n🗓 انقضا: ${esc(expiry)}\n💎 هزینه: ${adminBuyer?"رایگان ویژه ادمین":fmt(CONFIG_PRICE)+" ZP"}\n\n⚠️ این کانفیگ‌ها خصوصی هستند؛ آن‌ها را در اختیار دیگران قرار نده.`:"";
       await send(env,chatId,header+groups[i]+footer,{parse_mode:"HTML",disable_web_page_preview:true});
     }
     await editProgress(env,chatId,progress?.message_id,"✅ مرحله ۴/۴ · هر شش کانفیگ با موفقیت ارسال شد.");

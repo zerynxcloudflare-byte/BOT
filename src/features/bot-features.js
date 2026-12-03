@@ -247,7 +247,7 @@ async function buyConfig(env, q) {
     const claim=await env.DB.prepare(
       "INSERT INTO zerynx_vpn_services(telegram_id,panel_user_id,expires_at,status,request_key,updated_at) VALUES(?,NULL,0,'provisioning',?,?) "+
       "ON CONFLICT(telegram_id) DO UPDATE SET panel_user_id=NULL,expires_at=0,status='provisioning',request_key=excluded.request_key,updated_at=excluded.updated_at "+
-      "WHERE zerynx_vpn_services.status NOT IN ('provisioning','reconcile') AND (zerynx_vpn_services.status!='active' OR (zerynx_vpn_services.expires_at>0 AND zerynx_vpn_services.expires_at<=?)"
+      "WHERE zerynx_vpn_services.status NOT IN ('provisioning','reconcile') AND (zerynx_vpn_services.status!='active' OR (zerynx_vpn_services.expires_at>0 AND zerynx_vpn_services.expires_at<=?))"
     ).bind(userId,key,now,now).run();
     if(!claim.meta?.changes){
       await releaseDailyConfig(env.DB,"manual:"+userId+":"+String(q.id)).catch(()=>{});
@@ -260,7 +260,11 @@ async function buyConfig(env, q) {
       "INSERT OR IGNORE INTO zerynx_config_deliveries(telegram_id,config_version,config_snapshot,amount,request_key,status) VALUES(?,?,?,20000,?,'pending')"
     ).bind(userId,Number(config.version),String(config.config_text),key).run();
     delivery=await env.DB.prepare("SELECT status,config_version,config_snapshot FROM zerynx_config_deliveries WHERE request_key=?").bind(key).first();
-    if(!inserted.meta?.changes&&!delivery) throw new Error("Config delivery reservation failed");
+    if(!inserted.meta?.changes&&!delivery) {
+      await env.DB.prepare("UPDATE zerynx_vpn_services SET status='failed',expires_at=0,updated_at=? WHERE telegram_id=? AND request_key=? AND status='provisioning'")
+        .bind(Math.floor(Date.now()/1000),userId,key).run().catch(()=>{});
+      throw new Error("Config delivery reservation failed");
+    }
   }
   const snapshot=delivery.config_snapshot||config.config_text;
   const progress=await send(env,chatId,"⏳ لطفاً ۱۵ ثانیه برای آماده‌سازی کانفیگ صبر کنید.").catch(()=>null);

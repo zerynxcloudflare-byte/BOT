@@ -231,9 +231,10 @@ export async function getActiveVpnConfigs(env, telegramId, expiresAt) {
   catch { return null; }
 }
 
-async function createWorkerVpnService(env, id) {
+async function createWorkerVpnService(env, id, validityHours=SERVICE_DAYS*24) {
   const now = Math.floor(Date.now()/1000);
-  const expiresAt = now + SERVICE_DAYS * 86400;
+  const hours=Math.max(1,Math.min(720,Number(validityHours)||SERVICE_DAYS*24));
+  const expiresAt = now + hours * 3600;
   const existing = await getActiveService(env.DB, id);
   if (existing?.status === "active" && (Number(existing.expires_at) === 0 || Number(existing.expires_at) > now)) return { alreadyActive:true, expiresAt:Number(existing.expires_at) };
   if (existing && ["provisioning","reconcile"].includes(existing.status)) throw new Error("A previous VPN request is still being reconciled");
@@ -264,12 +265,12 @@ async function createWorkerVpnService(env, id) {
     else throw new Error("Both Worker-native protocol engines failed: "+String(vlessError?.message||"VLESS unavailable")+"; "+String(trojanError?.message||"Trojan failed"));
     configs=validateConfigs(configs.join("\n"),{expectedCount:6,allowNativeWorkerMix:true,allowNativeWorkerSingle:true});
     if(!env.BOT_STATE?.put) throw new Error("VPN config storage is not available");
-    await env.BOT_STATE.put("ZERYNX_VPN_CONFIGS:"+id+":"+expiresAt,JSON.stringify({configs}),{expirationTtl:SERVICE_DAYS*86400+300});
+    await env.BOT_STATE.put("ZERYNX_VPN_CONFIGS:"+id+":"+expiresAt,JSON.stringify({configs}),{expirationTtl:Math.max(60,expiresAt-now+300)});
     const { createSubscription } = await import("./nova-subscription.js");
     const subscriptionUrl = await createSubscription(env,id,expiresAt,configs);
     const saved = await env.DB.prepare("UPDATE zerynx_vpn_services SET expires_at=?,status='active',updated_at=? WHERE telegram_id=? AND request_key=? AND status='provisioning'").bind(expiresAt,Math.floor(Date.now()/1000),id,requestKey).run();
     if (!saved.meta?.changes) throw new Error("Could not persist internal VPN service");
-    return { alreadyActive:false, configs, expiresAt, panelUserId:null, subscriptionUrl };
+    return { alreadyActive:false, configs, expiresAt, panelUserId:null, subscriptionUrl, validityHours:hours };
   } catch (error) {
     await env.DB.prepare("UPDATE zerynx_vpn_services SET status='failed',expires_at=0,updated_at=? WHERE telegram_id=? AND request_key=?").bind(Math.floor(Date.now()/1000),id,requestKey).run().catch(()=>{});
     const {revokeVlessCredentials}=await import("./vless-engine.js");
@@ -354,16 +355,26 @@ export async function createVpnService(env, telegramId, displayName, options = {
   const id = String(telegramId);
   if (!/^\d{3,25}$/.test(id)) throw new Error("Invalid Telegram user ID");
   const hasPanelBackend = Boolean(env.PANEL_API_URL && env.PANEL_ADMIN_USERNAME && env.PANEL_ADMIN_PASSWORD);
-  const requestedDays = options.days === undefined ? SERVICE_DAYS : Number(options.days);
+  const explicitDays=options.days!==undefined;
+  const configuredValidity=options.validityHours===undefined
+    ? await env.DB.prepare("SELECT validity_hours FROM zerynx_config WHERE id=1").first().catch(()=>null)
+    : null;
+  const requestedHours=options.validityHours!==undefined
+    ? Number(options.validityHours)
+    : explicitDays ? Number(options.days)*24
+    : Math.max(1,Math.min(720,Number(configuredValidity?.validity_hours)||SERVICE_DAYS*24));
+  const requestedDays=explicitDays?Number(options.days):Math.ceil(requestedHours/24);
   const requestedQuotaGB = options.quotaGB === undefined ? SERVICE_QUOTA_GB : Number(options.quotaGB);
   const requestedDailyGB = options.dailyGB === undefined ? SERVICE_QUOTA_GB : Number(options.dailyGB);
   const requestedConfigCount=Number(options.configCount||CONFIG_COUNT);
   if(!Number.isInteger(requestedConfigCount)||requestedConfigCount<CONFIG_COUNT||requestedConfigCount>10)throw new Error("Config count must be between 6 and 10");
   const protocolMix=requestedConfigCount===10?{vless:3,vmess:2,shadowsocks:3,trojan:2}: {vless:2,vmess:1,shadowsocks:2,trojan:1};
   if (!Number.isInteger(requestedDays) || requestedDays < 0 || requestedDays > 3650) throw new Error("Validity must be 0 (never expires) or 1–3650 days");
+  if (!explicitDays && (!Number.isInteger(requestedHours) || requestedHours < 1 || requestedHours > 720)) throw new Error("Validity must be between 1 and 720 hours");
+  if (options.validityHours!==undefined && (!Number.isInteger(requestedHours) || requestedHours < 1 || requestedHours > 720)) throw new Error("Validity must be between 1 and 720 hours");
   if (!Number.isInteger(requestedQuotaGB) || requestedQuotaGB < 0 || requestedQuotaGB > 100000 || !Number.isInteger(requestedDailyGB) || requestedDailyGB < 0 || requestedDailyGB > 100000) throw new Error("Quota must be 0 (unlimited) or 1–100000 GB");
   if (!hasPanelBackend) {
-    if (env.VLESS_HOST) return createWorkerVpnService(env,id);
+    if (env.VLESS_HOST) return createWorkerVpnService(env,id,requestedHours);
     throw new Error("Set VLESS_SECRET for Worker-native VLESS, or configure PANEL_API_URL and panel admin credentials for the four-protocol mix");
   }
   const now = Math.floor(Date.now() / 1000);
@@ -389,7 +400,7 @@ export async function createVpnService(env, telegramId, displayName, options = {
     "WHERE zerynx_vpn_services.status NOT IN ('provisioning','reconcile') AND (zerynx_vpn_services.status!='active' OR (zerynx_vpn_services.expires_at>0 AND zerynx_vpn_services.expires_at<=?))"
   ).bind(id, requestKey, now, now).run();
   if (!claim.meta?.changes) throw new Error("A VPN service is already active or being provisioned");
-  const expiresAt = requestedDays===0?0:now + requestedDays * 86400;
+  const expiresAt = requestedDays===0?0:now + requestedHours * 3600;
 
   let remoteUser = null;
   let panelToken = null;
@@ -438,7 +449,7 @@ export async function createVpnService(env, telegramId, displayName, options = {
       "UPDATE zerynx_vpn_services SET panel_user_id=?,expires_at=?,status='active',updated_at=? WHERE telegram_id=? AND request_key=? AND status='provisioning'"
     ).bind(String(remoteUser.id), expiresAt, Math.floor(Date.now()/1000), id, requestKey).run();
     if (!saved.meta?.changes) throw new Error("Could not persist VPN service ownership");
-    return { alreadyActive: false, configs, expiresAt, panelUserId: String(remoteUser.id), subscriptionUrl, days:requestedDays };
+    return { alreadyActive: false, configs, expiresAt, panelUserId: String(remoteUser.id), subscriptionUrl, days:requestedDays, validityHours:requestedHours };
   } catch (error) {
     if (remoteUser?.id && panelToken) {
       let disabled = false;
@@ -447,7 +458,7 @@ export async function createVpnService(env, telegramId, displayName, options = {
         disabled = true;
       } catch {}
       await env.DB.prepare("UPDATE zerynx_vpn_services SET panel_user_id=?,expires_at=?,status=?,updated_at=? WHERE telegram_id=? AND request_key=?")
-        .bind(String(remoteUser.id), disabled ? 0 : now + SERVICE_DAYS * 86400, disabled ? "failed" : "reconcile", Math.floor(Date.now()/1000), id, requestKey).run().catch(()=>{});
+        .bind(String(remoteUser.id), disabled ? 0 : now + requestedHours * 3600, disabled ? "failed" : "reconcile", Math.floor(Date.now()/1000), id, requestKey).run().catch(()=>{});
     } else {
       await env.DB.prepare("UPDATE zerynx_vpn_services SET status=?,expires_at=0,updated_at=? WHERE telegram_id=? AND request_key=?")
         .bind(creationAttempted ? "reconcile" : "failed", Math.floor(Date.now()/1000), id, requestKey).run().catch(()=>{});

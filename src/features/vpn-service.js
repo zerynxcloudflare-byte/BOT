@@ -133,13 +133,28 @@ async function panelRequest(env, token, path, method = "GET", body) {
   return payload;
 }
 export async function getActiveService(DB, telegramId) {
-  return DB.prepare("SELECT telegram_id,panel_user_id,expires_at,status FROM zerynx_vpn_services WHERE telegram_id=?")
-    .bind(String(telegramId)).first();
+  const id=String(telegramId);
+  const registered=await DB.prepare("SELECT telegram_id,panel_user_id,expires_at,status,request_key FROM zerynx_vpn_services WHERE telegram_id=?")
+    .bind(id).first();
+  if(registered) return registered;
+  // Backward compatibility: older manual deliveries were recorded only in the
+  // delivery ledger. Surface the latest delivered manual config as a service.
+  return DB.prepare(
+    "SELECT d.telegram_id,NULL AS panel_user_id,"+
+    "CAST(strftime('%s',d.created_at) AS INTEGER)+COALESCE(c.validity_hours,48)*3600 AS expires_at,"+
+    "'active' AS status,d.request_key FROM zerynx_config_deliveries d "+
+    "LEFT JOIN zerynx_config c ON c.id=1 "+
+    "WHERE d.telegram_id=? AND d.status='delivered' ORDER BY d.id DESC LIMIT 1"
+  ).bind(id).first();
 }
 export async function disableVpnService(env, telegramId) {
   const row = await getActiveService(env.DB, telegramId);
   if (!row) return false;
   if (!row.panel_user_id) {
+    if(String(row.request_key||"").startsWith("config:")) {
+      await env.DB.prepare("UPDATE zerynx_config_deliveries SET status='failed' WHERE request_key=? AND status='delivered'")
+        .bind(String(row.request_key)).run();
+    }
     await env.DB.prepare("UPDATE zerynx_vpn_services SET status='failed',expires_at=0,updated_at=? WHERE telegram_id=? AND status='active'").bind(Math.floor(Date.now()/1000),String(telegramId)).run();
     const { revokeVlessCredentials } = await import("./vless-engine.js");
     const { revokeTrojanCredentials } = await import("./trojan-engine.js");
@@ -169,6 +184,13 @@ export async function setVpnServiceAccess(env, telegramId, enabled) {
   if(!row||row.status!=="active") throw new Error("این کاربر سرویس فعال ندارد");
   const now=Math.floor(Date.now()/1000);
   if(Number(row.expires_at)>0&&Number(row.expires_at)<=now) throw new Error("اعتبار کانفیگ این کاربر تمام شده است");
+  if(String(row.request_key||"").startsWith("config:")) {
+    const state=env.BOT_STATE;
+    if(!state?.put) throw new Error("ذخیره‌سازی وضعیت دسترسی در دسترس نیست");
+    const ttl=Number(row.expires_at)>0?Math.max(60,Number(row.expires_at)-now+86400):undefined;
+    await state.put("ZERYNX_VPN_ACCESS:"+id,enabled?"1":"0",ttl?{expirationTtl:ttl}:undefined);
+    return true;
+  }
   if(row.panel_user_id){
     const token=await panelLogin(env);
     await panelRequest(env,token,"/api/users/"+encodeURIComponent(row.panel_user_id),"PATCH",{enabled:Boolean(enabled)});

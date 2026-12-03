@@ -29,10 +29,10 @@ const MENU = [
   [{ text: '🔳 ساخت QR', callback_data: 'menu:qr' }, { text: '🚀 تست سرعت', callback_data: 'menu:speed' }]
 ];
 
-export async function dispatchLegacyUpdate(update, env) {
-  if (update?.message) return handleMessage(env, update.message);
+export async function dispatchLegacyUpdate(update, env, ctx) {
+  if (update?.message) return handleMessage(env, update.message, ctx);
   if (update?.callback_query) return handleCallback(env, update.callback_query);
-  if (update?.edited_message) return handleMessage(env, update.edited_message);
+  if (update?.edited_message) return handleMessage(env, update.edited_message, ctx);
 }
 
 async function tg(env, method, data = {}) {
@@ -1056,15 +1056,18 @@ async function aiReply(env,chatId,userId,prompt) {
   }
 }
 
-async function handleMessage(env,m) {
+async function handleMessage(env,m,ctx) {
   if(!m?.from||!m.chat) return;
   const text=(m.text||'').trim();
   if(m.chat.type==='group'||m.chat.type==='supergroup') { if(!text) return; await groupMessage(env,m); return; }
   if(m.chat.type!=='private') return;
   const u=m.from, chatId=m.chat.id; const isNewUser=await ensureUser(env,u);
   if(isNewUser&&text.startsWith("/start")){
-    try { await notifyNewUserToOwner(env,u,m); }
-    catch(error) { console.warn("ZERYNX_NEW_USER_NOTIFICATION_FAILED",String(error?.message||error).slice(0,180)); }
+    const notificationTask=notifyNewUserToOwner(env,u,m).catch(error=>{
+      console.warn("ZERYNX_NEW_USER_NOTIFICATION_FAILED",String(error?.message||error).slice(0,180));
+    });
+    if(ctx&&typeof ctx.waitUntil==="function") ctx.waitUntil(notificationTask);
+    else await notificationTask;
   }
   if(await isAdmin(env,u.id)) {
     const messageWizardRaw = await env.BOT_STATE.get(`ADMIN_MESSAGE_WIZARD:${u.id}`);

@@ -21,8 +21,8 @@ function response(data, status = 200, text = null) {
     text: async () => text ?? JSON.stringify(data)
   };
 }
-function makeDb(existing = null) {
-  const state = { service: existing, panelPayload: null, writes: [] };
+function makeDb(existing = null, validityHours = null) {
+  const state = { service: existing, validityHours, panelPayload: null, writes: [] };
   const DB = {
     prepare(sql) {
       let args = [];
@@ -30,6 +30,7 @@ function makeDb(existing = null) {
         bind(...values) { args = values; return this; },
         async first() {
           if (sql.includes("SELECT telegram_id,panel_user_id,expires_at,status")) return state.service;
+          if (sql.includes("SELECT validity_hours FROM zerynx_config")) return state.validityHours===null?null:{validity_hours:state.validityHours};
           if (sql.includes("SELECT enabled,max_per_hour,paused_until")) return { enabled: 1, max_per_hour: 30, paused_until: 0 };
           return null;
         },
@@ -393,4 +394,20 @@ test("manual service access can be disabled without native credentials or a pane
   }};
   assert.equal(await setVpnServiceAccess(env,USER_ID,false),true);
   assert.equal(stored.get("ZERYNX_VPN_ACCESS:"+USER_ID),"0");
+});
+
+test("automatic Worker-native service uses the validity hours configured by the admin", async () => {
+  const validityHours=7;
+  const { DB } = makeDb(null,validityHours);
+  const env=makeEnv(DB);
+  delete env.PANEL_API_URL;
+  delete env.PANEL_ADMIN_USERNAME;
+  delete env.PANEL_ADMIN_PASSWORD;
+  env.VLESS_SECRET="test-secret-with-at-least-thirty-two-characters";
+  env.VLESS_HOST="zerynx.example.workers.dev";
+  const before=Math.floor(Date.now()/1000);
+  const service=await createVpnService(env,USER_ID,"hourly-validity");
+  assert.equal(service.validityHours,validityHours);
+  assert.ok(service.expiresAt>=before+validityHours*3600-2);
+  assert.ok(service.expiresAt<=before+validityHours*3600+2);
 });

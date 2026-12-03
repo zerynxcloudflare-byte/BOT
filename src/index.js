@@ -493,7 +493,7 @@ async function handleRequest(request, env, ctx, requestId) {
         }));
       }
     }
-    if (!handledByFeature) { stage = "legacy_dispatch"; await dispatchLegacyUpdate(update, runtimeEnv); }
+    if (!handledByFeature) { stage = "legacy_dispatch"; await dispatchLegacyUpdate(update, runtimeEnv, ctx); }
     stage = "after_legacy_dispatch";
     try { await afterLegacyDispatch(update, runtimeEnv); }
     catch(error) {

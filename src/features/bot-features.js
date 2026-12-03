@@ -195,11 +195,34 @@ async function buyConfig(env, q) {
     await tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:"ابتدا عضویت کانال‌های فعال را تکمیل کن.",show_alert:true});
     await membershipPrompt(env,chatId); return;
   }
-  const config=await env.DB.prepare("SELECT config_text,version FROM zerynx_config WHERE id=1 AND is_active=1").first();
+  const key=`config:${userId}:${q.id}`;
+  const now=Math.floor(Date.now()/1000);
+  const existingService=await getActiveService(env.DB,userId);
+  const serviceActive=existingService?.status==="active"&&(Number(existingService.expires_at)===0||Number(existingService.expires_at)>now);
+  if(serviceActive){
+    const expiry=Number(existingService.expires_at)===0?"بدون انقضا":new Date(Number(existingService.expires_at)*1000).toLocaleString("fa-IR",{timeZone:"Asia/Tehran"});
+    if(String(existingService.request_key||"").startsWith("config:")){
+      const prior=await env.DB.prepare("SELECT config_snapshot,config_version FROM zerynx_config_deliveries WHERE request_key=? AND status='delivered'").bind(existingService.request_key).first();
+      if(prior?.config_snapshot){
+        await tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:"کانفیگ فعال قبلی پیدا شد؛ هزینه‌ای دوباره کسر نمی‌شود."}).catch(()=>{});
+        await send(env,chatId,"🔐 کانفیگ قبلی هنوز فعال است.\n\n"+String(prior.config_snapshot)+"\n\n⏱ انقضا: "+expiry);
+      }else{
+        await tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:"سرویس قبلی هنوز فعال است؛ کانفیگ جدید ساخته نشد.",show_alert:true});
+      }
+    }else{
+      await tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:"سرویس قبلی هنوز فعال است؛ هزینه‌ای دوباره کسر نمی‌شود.",show_alert:true});
+      await send(env,chatId,"⚠️ یک سرویس VPN فعال داری.\n⏱ انقضا: "+expiry+"\nتا پایان اعتبار، امکان دریافت سرویس جدید وجود ندارد.");
+    }
+    return;
+  }
+  if(existingService&&["provisioning","reconcile"].includes(existingService.status)&&existingService.request_key!==key){
+    await tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:"درخواست قبلی هنوز در حال پردازش یا بررسی است.",show_alert:true});
+    return;
+  }
+  const config=await env.DB.prepare("SELECT config_text,version,display_name,validity_hours FROM zerynx_config WHERE id=1 AND is_active=1").first();
   if(!config?.config_text){
     await tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:"کانفیگ فعالی وجود ندارد.",show_alert:true}); return;
   }
-  const key=`config:${userId}:${q.id}`;
   let delivery=await env.DB.prepare("SELECT status,config_version,config_snapshot FROM zerynx_config_deliveries WHERE request_key=?").bind(key).first();
   if(delivery?.status==="delivered"){
     await tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:"این درخواست قبلاً تحویل شده است.",show_alert:true}); return;
@@ -219,6 +242,19 @@ async function buyConfig(env, q) {
   }
   await tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:"در حال پردازش..." }).catch(()=>{});
   if(!(await reserveConfigSlot(env,userId,q,"manual"))) return;
+  const resumeManualClaim=existingService?.status==="provisioning"&&existingService.request_key===key;
+  if(!resumeManualClaim){
+    const claim=await env.DB.prepare(
+      "INSERT INTO zerynx_vpn_services(telegram_id,panel_user_id,expires_at,status,request_key,updated_at) VALUES(?,NULL,0,'provisioning',?,?) "+
+      "ON CONFLICT(telegram_id) DO UPDATE SET panel_user_id=NULL,expires_at=0,status='provisioning',request_key=excluded.request_key,updated_at=excluded.updated_at "+
+      "WHERE zerynx_vpn_services.status NOT IN ('provisioning','reconcile') AND (zerynx_vpn_services.status!='active' OR (zerynx_vpn_services.expires_at>0 AND zerynx_vpn_services.expires_at<=?)"
+    ).bind(userId,key,now,now).run();
+    if(!claim.meta?.changes){
+      await releaseDailyConfig(env.DB,"manual:"+userId+":"+String(q.id)).catch(()=>{});
+      await tg(env,"answerCallbackQuery",{callback_query_id:q.id,text:"یک سرویس فعال یا درخواست در حال پردازش برای این کاربر وجود دارد.",show_alert:true});
+      return;
+    }
+  }
   if(!delivery){
     const inserted=await env.DB.prepare(
       "INSERT OR IGNORE INTO zerynx_config_deliveries(telegram_id,config_version,config_snapshot,amount,request_key,status) VALUES(?,?,?,20000,?,'pending')"
@@ -252,6 +288,7 @@ async function buyConfig(env, q) {
         const alreadyCharged=await env.DB.prepare("SELECT id FROM z36_ledger WHERE idempotency_key=?").bind(key).first();
         if(!alreadyCharged){
           await env.DB.prepare("UPDATE zerynx_config_deliveries SET status='failed' WHERE request_key=? AND status='pending'").bind(key).run();
+          await env.DB.prepare("UPDATE zerynx_vpn_services SET status='failed',expires_at=0,updated_at=? WHERE telegram_id=? AND request_key=? AND status='provisioning'").bind(Math.floor(Date.now()/1000),userId,key).run().catch(()=>{});
           await releaseDailyConfig(env.DB,"manual:"+userId+":"+String(q.id)).catch(()=>{});
           const account=await env.DB.prepare("SELECT zp_balance FROM users WHERE telegram_id=?").bind(userId).first();
           await editProgress(env,chatId,progress?.message_id,"❌ موجودی کافی نیست؛ هیچ مبلغی کسر نشد.");
@@ -264,19 +301,25 @@ async function buyConfig(env, q) {
   }
 
   const current=await env.DB.prepare("SELECT status FROM zerynx_config_deliveries WHERE request_key=?").bind(key).first();
-  if(current?.status!=="paid") return;
+  if(current?.status!=="paid"){
+    await env.DB.prepare("UPDATE zerynx_vpn_services SET status='failed',expires_at=0,updated_at=? WHERE telegram_id=? AND request_key=? AND status='provisioning'").bind(now,userId,key).run().catch(()=>{});
+    return;
+  }
   await editProgress(env,chatId,progress?.message_id,"⏳ مرحله ۲/۳ · کانفیگ ثبت‌شده آماده تحویل است.");
   let sent=null;
+  const validityHours=Math.max(1,Math.min(720,Number(config.validity_hours)||48));
+  const expiresAt=Math.floor(Date.now()/1000)+validityHours*3600;
+  const expiryLabel=new Date(expiresAt*1000).toLocaleString("fa-IR",{timeZone:"Asia/Tehran"});
   try {
-    const configMeta=await env.DB.prepare("SELECT display_name,validity_hours FROM zerynx_config WHERE id=1").first();
-    const header="📡 "+String(configMeta?.display_name||"ZERYNX CONFIG")+" · v"+Number(delivery.config_version||config.version);
-    const footer="\n\n🌐 ترافیک: مطابق تنظیمات کانفیگ\n⏱ اعتبار: "+Number(configMeta?.validity_hours||48)+" ساعت\n💎 هزینه: "+(adminBuyer?"رایگان ویژه ادمین":"20,000 ZP")+"\n✅ تحویل انجام شد.";
+    const header="📡 "+String(config.display_name||"ZERYNX CONFIG")+" · v"+Number(delivery.config_version||config.version);
+    const footer="\n\n🌐 ترافیک: مطابق تنظیمات کانفیگ\n⏱ اعتبار: "+validityHours+" ساعت\n🗓 انقضا: "+expiryLabel+"\n💎 هزینه: "+(adminBuyer?"رایگان ویژه ادمین":"20,000 ZP")+"\n✅ تحویل انجام شد.";
     // Keep configuration URIs as plain text. HTML escaping expands every query '&'
     // and can push otherwise valid configs over Telegram's 4096-character limit.
     sent=await send(env,chatId,header+"\n\n"+String(snapshot)+footer);
   } catch {}
   if(!sent){
     await releaseDailyConfig(env.DB,"manual:"+userId+":"+String(q.id)).catch(()=>{});
+    await env.DB.prepare("UPDATE zerynx_vpn_services SET status='failed',expires_at=0,updated_at=? WHERE telegram_id=? AND request_key=? AND status='provisioning'").bind(Math.floor(Date.now()/1000),userId,key).run().catch(()=>{});
     if(adminBuyer){
       await env.DB.prepare("UPDATE zerynx_config_deliveries SET status='refunded' WHERE request_key=? AND status='paid'").bind(key).run();
     } else {
@@ -292,8 +335,19 @@ async function buyConfig(env, q) {
     await send(env,chatId,adminBuyer?"تحویل انجام نشد؛ برای ادمین هزینه‌ای کسر نشده است.":"تحویل انجام نشد و 20,000 ZP به کیف پولت برگشت داده شد.");
     return;
   }
-  await env.DB.prepare("UPDATE zerynx_config_deliveries SET status='delivered' WHERE request_key=? AND status='paid'").bind(key).run();
-  await editProgress(env,chatId,progress?.message_id,"✅ تحویل کانفیگ کامل شد · 3/3");
+  try {
+    const persisted=await env.DB.batch([
+      env.DB.prepare("UPDATE zerynx_config_deliveries SET status='delivered' WHERE request_key=? AND status='paid'").bind(key),
+      env.DB.prepare("UPDATE zerynx_vpn_services SET expires_at=?,status='active',updated_at=? WHERE telegram_id=? AND request_key=? AND status='provisioning'")
+        .bind(expiresAt,Math.floor(Date.now()/1000),userId,key)
+    ]);
+    if(!persisted?.[1]?.meta?.changes) {
+      console.error("MANUAL_CONFIG_SERVICE_REGISTRY_MISSING",JSON.stringify({telegram_id:userId,request_key:key}));
+    }
+  } catch(error) {
+    console.error("MANUAL_CONFIG_SERVICE_REGISTRY_FAILED",String(error?.message||error).slice(0,200));
+  }
+  await editProgress(env,chatId,progress?.message_id,"✅ تحویل کانفیگ کامل شد · اعتبار "+validityHours+" ساعت ثبت شد.");
 }
 
 async function buyVpnConfig(env, q) {

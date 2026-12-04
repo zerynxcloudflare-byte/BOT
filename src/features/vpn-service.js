@@ -137,24 +137,47 @@ export async function getActiveService(DB, telegramId) {
   const now=Math.floor(Date.now()/1000);
   const registered=await DB.prepare("SELECT telegram_id,panel_user_id,expires_at,status,request_key FROM zerynx_vpn_services WHERE telegram_id=?")
     .bind(id).first();
-  // Keep a live registry record or an in-flight claim authoritative.
-  if(registered && (
-    ["provisioning","reconcile"].includes(registered.status) ||
-    (registered.status==="active" && (Number(registered.expires_at)===0 || Number(registered.expires_at)>now))
-  )) return registered;
 
-  // A delivered manual config is a service too. Recover it when an older
-  // failed/expired registry row or a failed registry write would hide it.
+  // A genuinely live registry service remains authoritative.
+  if(registered?.status==="active" &&
+    (Number(registered.expires_at)===0 || Number(registered.expires_at)>now)) return registered;
+
+  // A delivered manual config is also a service. Read its own delivery timestamp
+  // and validity window instead of trusting a possibly stale registry row.
   const manual=await DB.prepare(
     "SELECT d.telegram_id,NULL AS panel_user_id,"+
     "CAST(strftime('%s',d.created_at) AS INTEGER)+COALESCE(c.validity_hours,48)*3600 AS expires_at,"+
-    "'active' AS status,d.request_key FROM zerynx_config_deliveries d "+
+    "d.request_key,d.created_at FROM zerynx_config_deliveries d "+
     "LEFT JOIN zerynx_config c ON c.id=1 "+
     "WHERE d.telegram_id=? AND d.status='delivered' ORDER BY d.id DESC LIMIT 1"
   ).bind(id).first();
-  if(manual && Number(manual.expires_at)>now) return manual;
-  return registered || manual || null;
+
+  if(manual) {
+    const manualExpiry=Number(manual.expires_at)||0;
+    const manualIsLive=manualExpiry>now;
+    const sameRequest=registered && String(registered.request_key||"")===String(manual.request_key||"");
+
+    // If Telegram delivery succeeded but the registry activation write did not,
+    // the delivery ledger is the source of truth for that same request. Recover
+    // it as active; once expired, release the stuck provisioning claim.
+    if(sameRequest && ["provisioning","reconcile"].includes(registered.status)) {
+      if(manualIsLive) return {...manual,status:"active"};
+      await DB.prepare(
+        "UPDATE zerynx_vpn_services SET status='failed',expires_at=0,updated_at=? "+
+        "WHERE telegram_id=? AND request_key=? AND status IN ('provisioning','reconcile')"
+      ).bind(now,id,String(manual.request_key)).run();
+      return {...manual,status:"expired"};
+    }
+
+    if(manualIsLive) return {...manual,status:"active"};
+    if(!registered) return {...manual,status:"expired"};
+  }
+
+  // Preserve in-flight requests only when no successful manual delivery proves
+  // that the same request has already completed.
+  return registered || (manual ? {...manual,status:"expired"} : null);
 }
+
 export async function disableVpnService(env, telegramId) {
   const row = await getActiveService(env.DB, telegramId);
   if (!row) return false;

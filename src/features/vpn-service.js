@@ -134,18 +134,26 @@ async function panelRequest(env, token, path, method = "GET", body) {
 }
 export async function getActiveService(DB, telegramId) {
   const id=String(telegramId);
+  const now=Math.floor(Date.now()/1000);
   const registered=await DB.prepare("SELECT telegram_id,panel_user_id,expires_at,status,request_key FROM zerynx_vpn_services WHERE telegram_id=?")
     .bind(id).first();
-  if(registered) return registered;
-  // Backward compatibility: older manual deliveries were recorded only in the
-  // delivery ledger. Surface the latest delivered manual config as a service.
-  return DB.prepare(
+  // Keep a live registry record or an in-flight claim authoritative.
+  if(registered && (
+    ["provisioning","reconcile"].includes(registered.status) ||
+    (registered.status==="active" && (Number(registered.expires_at)===0 || Number(registered.expires_at)>now))
+  )) return registered;
+
+  // A delivered manual config is a service too. Recover it when an older
+  // failed/expired registry row or a failed registry write would hide it.
+  const manual=await DB.prepare(
     "SELECT d.telegram_id,NULL AS panel_user_id,"+
     "CAST(strftime('%s',d.created_at) AS INTEGER)+COALESCE(c.validity_hours,48)*3600 AS expires_at,"+
     "'active' AS status,d.request_key FROM zerynx_config_deliveries d "+
     "LEFT JOIN zerynx_config c ON c.id=1 "+
     "WHERE d.telegram_id=? AND d.status='delivered' ORDER BY d.id DESC LIMIT 1"
   ).bind(id).first();
+  if(manual && Number(manual.expires_at)>now) return manual;
+  return registered || manual || null;
 }
 export async function disableVpnService(env, telegramId) {
   const row = await getActiveService(env.DB, telegramId);

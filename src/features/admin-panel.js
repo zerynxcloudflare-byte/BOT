@@ -179,15 +179,19 @@ async function userDetail(env, chatId, messageId, id) {
     return;
   }
   let banned = false, activity = null, vpnService = null, vpnAccess = true;
+  const vpnNow=Math.floor(Date.now()/1000);
   try { vpnService = await env.DB.prepare("SELECT telegram_id,expires_at,status,panel_user_id,request_key FROM zerynx_vpn_services WHERE telegram_id=?").bind(String(id)).first(); } catch {}
-  if (!vpnService) {
+  const registryIsLive=vpnService?.status==="active"&&(Number(vpnService.expires_at)===0||Number(vpnService.expires_at)>vpnNow);
+  if (!registryIsLive) {
     try {
-      vpnService = await env.DB.prepare(
+      const manual = await env.DB.prepare(
         "SELECT d.telegram_id,NULL AS panel_user_id,"+
         "CAST(strftime('%s',d.created_at) AS INTEGER)+COALESCE(c.validity_hours,48)*3600 AS expires_at,"+
         "'active' AS status,d.request_key FROM zerynx_config_deliveries d "+
         "LEFT JOIN zerynx_config c ON c.id=1 WHERE d.telegram_id=? AND d.status='delivered' ORDER BY d.id DESC LIMIT 1"
       ).bind(String(id)).first();
+      if(manual && Number(manual.expires_at)>vpnNow) vpnService=manual;
+      else if(!vpnService) vpnService=manual;
     } catch {}
   }
   if (vpnService) {
@@ -195,7 +199,6 @@ async function userDetail(env, chatId, messageId, id) {
     vpnAccess = access !== "0";
   }
   const ownerCanManageVpn = await canManage(env, chatId);
-  const vpnNow=Math.floor(Date.now()/1000);
   const vpnServiceValid = vpnService?.status === "active" && (Number(vpnService.expires_at) === 0 || Number(vpnService.expires_at) > vpnNow);
   const vpnServiceExpired = vpnService?.status === "active" && Number(vpnService.expires_at)>0 && Number(vpnService.expires_at)<=vpnNow;
   try { banned = Number((await env.DB.prepare("SELECT is_active FROM zerynx_bans WHERE telegram_id=?").bind(String(id)).first())?.is_active || 0) === 1; } catch {}
@@ -463,8 +466,8 @@ async function vpnUsersPage(env, chatId, messageId, page=0) {
   const size=8,offset=page*size;
   const rows=(await env.DB.prepare(
     "SELECT u.telegram_id,u.username,u.first_name,"+
-    "COALESCE(s.status,CASE WHEN md.id IS NOT NULL THEN 'active' END) AS status,"+
-    "COALESCE(s.expires_at,CASE WHEN md.id IS NOT NULL THEN CAST(strftime('%s',md.created_at) AS INTEGER)+COALESCE(c.validity_hours,48)*3600 END) AS expires_at "+
+    "CASE WHEN s.status='active' AND (s.expires_at=0 OR s.expires_at>strftime('%s','now')) THEN s.status WHEN md.id IS NOT NULL THEN 'active' ELSE s.status END AS status,"+
+    "CASE WHEN s.status='active' AND (s.expires_at=0 OR s.expires_at>strftime('%s','now')) THEN s.expires_at WHEN md.id IS NOT NULL THEN CAST(strftime('%s',md.created_at) AS INTEGER)+COALESCE(c.validity_hours,48)*3600 ELSE s.expires_at END AS expires_at "+
     "FROM users u LEFT JOIN zerynx_vpn_services s ON s.telegram_id=u.telegram_id "+
     "LEFT JOIN zerynx_config_deliveries md ON md.id=(SELECT MAX(d.id) FROM zerynx_config_deliveries d WHERE d.telegram_id=u.telegram_id AND d.status='delivered') "+
     "LEFT JOIN zerynx_config c ON c.id=1 "+

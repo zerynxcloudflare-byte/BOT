@@ -11,6 +11,7 @@ import { handleVlessRequest } from "./features/vless-engine.js";
 import { handleTrojanRequest } from "./features/trojan-engine.js";
 import { handleSubscriptionRequest } from "./features/nova-subscription.js";
 import { ensureSchema } from "./platform/schema-bootstrap.js";
+import { handleRadarRequest } from "./platform/route-radar.js";
 
 const VERSION = "4.0.0";
 const MAX_BODY_BYTES = 256 * 1024;
@@ -280,6 +281,9 @@ async function handleRequest(request, env, ctx, requestId) {
     return response(JSON.stringify(result), result.ok ? 200 : 503,
       { "content-type": "application/json; charset=utf-8" });
   }
+
+  const radarResponse = await handleRadarRequest(request, env, { repo: "zerynxcloudflare-byte/BOT", audience: "zerynx-bot-radar" });
+  if (radarResponse) return radarResponse;
 
   const trojanResponse = await handleTrojanRequest(request, env);
   if (trojanResponse) return trojanResponse;

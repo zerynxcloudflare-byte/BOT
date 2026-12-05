@@ -1,36 +1,54 @@
-name: ZERYNX Worker route radar
+name: ZERYNX Bot route radar
 on:
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
     inputs:
       worker_host:
-        description: "Worker hostname override (optional)"
+        description: "Worker hostname override (optional; otherwise repository variable WORKER_HOST)"
         required: false
         type: string
 permissions:
   contents: read
   id-token: write
 concurrency:
-  group: zerynx-worker-route-radar
+  group: zerynx-bot-route-radar
   cancel-in-progress: false
 jobs:
   scan:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    runs-on: ubuntu-slim
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+      - name: Validate destination before scanning
+        env:
+          WORKER_HOST: ${{ inputs.worker_host || vars.WORKER_HOST }}
+        run: |
+          set -euo pipefail
+          if [ -z "${WORKER_HOST}" ]; then
+            echo "::error::Set repository variable WORKER_HOST to the exact deployed Worker hostname."
+            exit 1
+          fi
+          python3 -c 'import os,re,sys; h=os.environ["WORKER_HOST"].strip(); ok=bool(re.fullmatch(r"(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?",h)); sys.exit(0 if ok else 1)'
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Scan Cloudflare edge routes from the GitHub runner
+      - name: Run bounded multi-port TCP, TLS and Worker health radar
         env:
-          WORKER_HOST: ${{ inputs.worker_host || vars.WORKER_HOST || 'bot.i-am-no-one.workers.dev' }}
+          WORKER_HOST: ${{ inputs.worker_host || vars.WORKER_HOST }}
           HEALTH_PATH: /
           GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
-        run: python3 scripts/route-radar.py
-      - name: Request short-lived GitHub OIDC token
+        run: |
+          set -euo pipefail
+          for attempt in 1 2; do
+            echo "Radar scan attempt ${attempt}/2"
+            if python3 scripts/route-radar.py; then exit 0; fi
+            if [ "${attempt}" -eq 1 ]; then sleep 15; fi
+          done
+          echo "::error::Radar scan failed twice; previous pool was not replaced."
+          exit 1
+      - name: Obtain short-lived GitHub OIDC token
         id: oidc
         env:
           AUDIENCE: "zerynx-route-radar"
@@ -39,11 +57,12 @@ jobs:
           TOKEN_URL="${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${AUDIENCE}"
           TOKEN="$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "${TOKEN_URL}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')"
           echo "::add-mask::${TOKEN}"
-          echo "token=${TOKEN}" >> "$GITHUB_OUTPUT"
-      - name: Publish verified route pool to this Worker
+          echo "token=${TOKEN}" >> "${GITHUB_OUTPUT}"
+      - name: Publish verified route pool
         env:
-          WORKER_HOST: ${{ inputs.worker_host || vars.WORKER_HOST || 'bot.i-am-no-one.workers.dev' }}
+          WORKER_HOST: ${{ inputs.worker_host || vars.WORKER_HOST }}
           OIDC_TOKEN: ${{ steps.oidc.outputs.token }}
         run: |
           set -euo pipefail
-          curl --fail-with-body --silent --show-error --max-time 15 -X POST "https://${WORKER_HOST}/api/radar/ingest" -H "Authorization: Bearer ${OIDC_TOKEN}" -H "Content-Type: application/json" --data-binary @radar-results.json
+          test -s radar-results.json
+          curl --fail-with-body --silent --show-error --retry 2 --retry-connrefused --retry-delay 2 --max-time 25 -X POST "https://${WORKER_HOST}/api/radar/ingest" -H "Authorization: Bearer ${OIDC_TOKEN}" -H "Content-Type: application/json" --data-binary @radar-results.json

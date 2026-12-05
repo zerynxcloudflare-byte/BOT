@@ -81,37 +81,48 @@ async def tcp_probe(ip,port,sem):
     writer.close()
     try:await writer.wait_closed()
     except Exception:pass
-async def tls_http_probe(ip,port,host,path,ctx):
+async def tls_connect(ip,port,host,ctx):
  t=time.perf_counter();reader=writer=None
  try:
   reader,writer=await asyncio.wait_for(asyncio.open_connection(ip,port,ssl=ctx,server_hostname=host,ssl_handshake_timeout=DEEP_TIMEOUT),timeout=DEEP_TIMEOUT+.5)
+  return reader,writer,max(1,round((time.perf_counter()-t)*1000))
+ except Exception:
+  if writer:
+   writer.close()
+   try:await writer.wait_closed()
+   except Exception:pass
+  return None
+async def check_worker_health(reader,writer,host,path):
+ try:
   writer.write((f"GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nUser-Agent: {UA}\r\n\r\n").encode("ascii"))
   await asyncio.wait_for(writer.drain(),timeout=DEEP_TIMEOUT)
   status=await asyncio.wait_for(reader.readline(),timeout=DEEP_TIMEOUT)
   parts=status.decode("ascii","replace").strip().split()
-  if len(parts)<2 or not parts[1].isdigit() or int(parts[1])!=200:return None
+  if len(parts)<2 or not parts[1].isdigit() or int(parts[1])!=200:return False
   total=0
   while True:
    line=await asyncio.wait_for(reader.readline(),timeout=DEEP_TIMEOUT);total+=len(line)
    if not line or line in (b"\r\n",b"\n") or total>8192:break
   body=await asyncio.wait_for(reader.read(1024),timeout=DEEP_TIMEOUT)
-  if b'"ok":true' not in body.replace(b" ",b""):return None
-  return max(1,round((time.perf_counter()-t)*1000))
- except Exception:return None
- finally:
-  if writer:
-   writer.close()
-   try:await writer.wait_closed()
-   except Exception:pass
+  return b'"ok":true' in body.replace(b" ",b"")
+ except Exception:return False
 async def deep_probe(row,host,path,sem,ctx):
  async with sem:
-  values=[]
+  lat=[];successes=0;health_checked=False;health_ok=False
   for _ in range(ATTEMPTS):
-   v=await tls_http_probe(row["ip"],row["port"],host,path,ctx)
-   if v is not None:values.append(v)
+   conn=await tls_connect(row["ip"],row["port"],host,ctx)
+   if conn:
+    reader,writer,ms=conn;successes+=1;lat.append(ms)
+    if not health_checked:
+     health_checked=True;health_ok=await check_worker_health(reader,writer,host,path)
+    writer.close()
+    try:await writer.wait_closed()
+    except Exception:pass
    await asyncio.sleep(.06)
-  if len(values)<MIN_SUCCESS:return None
-  return {"ip":row["ip"],"port":row["port"],"healthy":True,"latency_ms":max(1,round(statistics.median(values))),"successes":len(values),"attempts":ATTEMPTS}
+  if successes<MIN_SUCCESS or not health_checked or not health_ok:return None
+  return {"ip":row["ip"],"port":row["port"],"healthy":True,
+   "latency_ms":max(1,round(statistics.median(lat))),"successes":successes,"attempts":ATTEMPTS}
+
 async def main():
  host=os.environ.get("WORKER_HOST","").strip().lower();path=os.environ.get("HEALTH_PATH","/").strip()
  if not valid_host(host):raise SystemExit("Set WORKER_HOST to a hostname without https://")

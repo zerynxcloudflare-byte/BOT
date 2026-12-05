@@ -33,4 +33,11 @@ class RadarTests(unittest.TestCase):
   rows=parse("104.16.0.1\n8.8.8.8\n10.0.0.1\n2001:db8::1")
   self.assertEqual(rows,["104.16.0.1","8.8.8.8"])
 
+ def test_only_official_cloudflare_ipv4_edges_are_probed(self):
+  self.assertTrue(RADAR.is_cloudflare_edge_ip("104.16.0.1"))
+  self.assertFalse(RADAR.is_cloudflare_edge_ip("8.8.8.8"))
+  networks=RADAR.parse_networks("104.16.0.0/20\\n8.8.8.0/24")
+  sampled=RADAR.sample_ips(networks,32)
+  self.assertTrue(sampled)
+  self.assertTrue(all(RADAR.is_cloudflare_edge_ip(ip) for ip in sampled))
 if __name__=="__main__":unittest.main()

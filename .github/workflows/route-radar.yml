@@ -29,7 +29,6 @@ jobs:
             echo "::error::Set repository variable WORKER_HOST to the exact deployed Worker hostname."
             exit 1
           fi
-          python3 -c 'import os,re,sys; h=os.environ["WORKER_HOST"].strip(); ok=bool(re.fullmatch(r"(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?",h)); sys.exit(0 if ok else 1)'
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

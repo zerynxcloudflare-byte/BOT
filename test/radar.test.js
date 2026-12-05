@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {normalizeRadarPool,isCloudflareIPv4} from "../src/features/radar.js";
 import {cleanIpCandidates} from "../src/features/vless-engine.js";
-const host="bot.i-am-no-one.workers.dev",now=1800000000;
+const host="bot.i-am-no-one.workers.dev",now=Math.floor(Date.now()/1000);
 const row=(ip,port,latency,successes=3)=>({ip,port,healthy:true,latency_ms:latency,successes,attempts:3});
 test("Cloudflare address validator excludes arbitrary public and private IPs",()=>{
  assert.equal(isCloudflareIPv4("104.16.0.1"),true);

@@ -55,10 +55,10 @@ async def tls_probe(ip,host,path,context,semaphore):
   started=time.perf_counter();writer=None
   try:
    reader,writer=await asyncio.wait_for(asyncio.open_connection(ip,443,ssl=context,server_hostname=host,ssl_handshake_timeout=TLS_TIMEOUT),timeout=TLS_TIMEOUT+.5)
-   request=f"GET {path} HTTP/1.1\\r\\nHost: {host}\\r\\nUser-Agent: {USER_AGENT}\\r\\nAccept: application/json\\r\\nConnection: close\\r\\n\\r\\n"
+   request=f"GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {USER_AGENT}\r\nAccept: application/json\r\nConnection: close\r\n\r\n"
    writer.write(request.encode("ascii"));await asyncio.wait_for(writer.drain(),timeout=1)
-   header=await asyncio.wait_for(reader.readuntil(b"\\r\\n\\r\\n"),timeout=TLS_TIMEOUT)
-   if b" 200 " not in header.split(b"\\r\\n",1)[0]:return None
+   header=await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"),timeout=TLS_TIMEOUT)
+   if b" 200 " not in header.split(b"\r\n",1)[0]:return None
    body=await asyncio.wait_for(reader.read(2048),timeout=TLS_TIMEOUT)
    if b'"ok":true' not in body.replace(b" ",b""):return None
    return max(1,round((time.perf_counter()-started)*1000))
@@ -92,7 +92,7 @@ async def main():
  host=os.environ.get("WORKER_HOST","").strip()
  path=os.environ.get("RADAR_HEALTH_PATH","/").strip()
  if not valid_worker_host(host):raise SystemExit("Set WORKER_HOST to a valid hostname without https://")
- if not path.startswith("/") or any(c in path for c in "\\r\\n "):raise SystemExit("RADAR_HEALTH_PATH must be a safe absolute path")
+ if not path.startswith("/") or any(c in path for c in "\r\n "):raise SystemExit("RADAR_HEALTH_PATH must be a safe absolute path")
  started=int(time.time());addresses=candidates()
  verified,scanned,reachable=await scan(host,path,addresses)
  with open("radar-results.json","w",encoding="utf-8") as output:

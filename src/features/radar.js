@@ -60,7 +60,7 @@ export function normalizeRadarPool(input,targetHost,now=Math.floor(Date.now()/10
  for(const x of input.slice(0,MAX_POOL*2)){
   const ip=String(x?.ip||"").trim(),port=Number(x?.port),latency=Number(x?.latency_ms),successes=Number(x?.successes),attempts=Number(x?.attempts),key=ip+":"+port;
   if(!isCloudflareIPv4(ip)||!PORTS.has(port)||seen.has(key)||x?.healthy!==true||!Number.isFinite(latency)||latency<1||latency>8000||attempts!==3||!Number.isInteger(successes)||successes<2||successes>attempts)continue;
-  seen.add(key);const stability=successes/attempts,score=Math.round((stability*700+Math.max(0,300-latency*.1)+(port===443?5:0))*100)/100;
+  seen.add(key);const stability=successes/attempts,score=Math.round((stability*700+Math.max(0,300-latency*2)+(port===443?5:0))*100)/100;
   rows.push({ip,port,verified:true,targetHost:host,latencyMs:Math.round(latency),successes,attempts,stabilityPct:Math.round(stability*100),score,checkedAt:now,expiresAt:now+POOL_TTL,source:"github-actions"});
  }
  return rows.sort((a,b)=>b.score-a.score||a.latencyMs-b.latencyMs).slice(0,MAX_POOL);

@@ -46,9 +46,17 @@ function validIp(value) {
   return null;
 }
 const RADAR_PORTS = new Set([443,8443,2053,2083,2087,2096]);
+const RADAR_POOL_CACHE = new Map();
 export async function cleanIpCandidates(env, hostname = "") {
   const host=String(hostname||env.VLESS_HOST||"").trim().toLowerCase(),now=Math.floor(Date.now()/1000),verified=[];
-  const radarPool=typeof env.BOT_STATE?.get==="function"?await env.BOT_STATE.get("ZERYNX_CLEAN_IP_POOL:"+host,"json").catch(()=>null):null;
+  const cached=RADAR_POOL_CACHE.get(host);
+  let radarPool=cached&&cached.expiresAt>Date.now()?cached.rows:null;
+  if(!radarPool){
+    radarPool=typeof env.BOT_STATE?.get==="function"?await env.BOT_STATE.get("ZERYNX_CLEAN_IP_POOL:"+host,"json").catch(()=>null):[];
+    if(!Array.isArray(radarPool))radarPool=[];
+    if(RADAR_POOL_CACHE.size>32)RADAR_POOL_CACHE.clear();
+    RADAR_POOL_CACHE.set(host,{rows:radarPool,expiresAt:Date.now()+30000});
+  }
   for(const row of Array.isArray(radarPool)?radarPool:[]){
     const ip=candidateIp(row?.ip),port=Number(row?.port),expiresAt=Number(row?.expiresAt);
     const attempts=Number(row?.attempts),successes=Number(row?.successes);

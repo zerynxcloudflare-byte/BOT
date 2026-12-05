@@ -59,7 +59,7 @@ export async function createWorkerTrojanConfigs(env,hostname,expiresAt,count=3,o
   const host=String(hostname||"").trim().toLowerCase();
   if(!/^[a-z0-9.-]{1,253}$/.test(host))throw new Error("Invalid Trojan hostname");
   const {cleanIpCandidates,getWorkerHostList}=await import("./vless-engine.js");
-  const cleanIps=await cleanIpCandidates(env);
+  const cleanIps=await cleanIpCandidates(env,host);
   const hosts=getWorkerHostList(env,host);
   const configs=[],hashes=[];
   for(let i=0;i<count;i++){

@@ -6,7 +6,7 @@ on:
       - "scripts/route-radar.py"
       - ".github/workflows/route-radar.yml"
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "*/30 * * * *"
   workflow_dispatch:
     inputs:
       worker_host:

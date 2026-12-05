@@ -67,7 +67,7 @@ function clashYaml(configs) {
     return rows.join("\n");
   });
   return "mixed-port: 7890\nallow-lan: false\nmode: rule\nlog-level: warning\nproxies:\n" + rows.join("\n") +
-    "\nproxy-groups:\n  - name: ZERYNX-AUTO\n    type: url-test\n    url: https://www.gstatic.com/generate_204\n    interval: 300\n    proxies:\n" +
+    "\nproxy-groups:\n  - name: ZERYNX-AUTO\n    type: url-test\n    url: https://www.gstatic.com/generate_204\n    interval: 180\n    tolerance: 50\n    proxies:\n" +
     configs.map(c => "      - " + JSON.stringify(c.name)).join("\n") + "\nrules:\n  - MATCH,ZERYNX-AUTO\n";
 }
 function singBoxJson(configs) {

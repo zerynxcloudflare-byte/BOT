@@ -7,7 +7,7 @@ The Radar endpoint is part of `src/features/radar.js`. The source repository con
 In Cloudflare Dashboard, open the matching Worker and verify **Settings → Builds & Deployments**:
 
 - Production branch: `main`
-- Build command: `npm install`
+- Build command: `npm run build` (syntax checks and Wrangler dry-run)
 - Deploy command: `npm run deploy`
 
 Important: `npm run build` is a dry-run bundle check (`wrangler deploy --dry-run`); it does not deploy the Worker. The `deploy` script applies D1 migrations and then runs `wrangler deploy`.

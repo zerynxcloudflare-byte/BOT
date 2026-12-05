@@ -1,7 +1,7 @@
 name: ZERYNX Radar watchdog
 on:
   schedule:
-    - cron: "7,37 * * * *"
+    - cron: "7 * * * *"
   workflow_dispatch:
 permissions:
   actions: write

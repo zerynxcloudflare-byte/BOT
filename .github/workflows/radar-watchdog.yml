@@ -14,14 +14,31 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 3
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Resolve destination from repository variable or wrangler.toml
+        env:
+          WORKER_HOST_OVERRIDE: ${{ vars.WORKER_HOST }}
+        run: |
+          set -euo pipefail
+          HOST="${WORKER_HOST_OVERRIDE}"
+          if [ -z "${HOST}" ]; then
+            HOST="$(python3 -c 'import tomllib; print(tomllib.load(open("wrangler.toml", "rb")).get("vars", {}).get("VLESS_HOST", ""))')"
+          fi
+          if [ -z "${HOST}" ]; then
+            echo "::warning::WORKER_HOST is not configured and wrangler.toml has no VLESS_HOST; watchdog is paused."
+            exit 0
+          fi
+          echo "WORKER_HOST=${HOST}" >> "${GITHUB_ENV}"
       - name: Check Radar health and recover stale schedules
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          WORKER_HOST: ${{ vars.WORKER_HOST }}
         run: |
           set -euo pipefail
           if [ -z "${WORKER_HOST}" ]; then
-            echo "::warning::WORKER_HOST is not configured; no scan or recovery dispatch will run."
+            echo "::warning::WORKER_HOST could not be resolved; watchdog is paused."
             exit 0
           fi
           REPO="${GITHUB_REPOSITORY}"

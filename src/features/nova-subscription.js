@@ -81,8 +81,9 @@ function singBoxJson(configs) {
     if (c.network === "ws") out.transport = { type:"ws", path:c.path, headers:{Host:c.host} };
     return out;
   });
-  outbounds.push({ type:"direct", tag:"direct" }, { type:"block", tag:"block" });
-  return JSON.stringify({ log:{level:"warn"}, outbounds, route:{final:"direct"} }, null, 2);
+  const proxyTags=outbounds.map(outbound=>outbound.tag);
+  outbounds.push({type:"urltest",tag:"ZERYNX-AUTO",outbounds:proxyTags,url:"https://www.gstatic.com/generate_204",interval:"3m",tolerance:50},{type:"direct",tag:"direct"},{type:"block",tag:"block"});
+  return JSON.stringify({ log:{level:"warn"}, outbounds, route:{final:"ZERYNX-AUTO"} }, null, 2);
 }
 export async function createSubscription(env, telegramId, expiresAt, configs) {
   if (!env.BOT_STATE?.put) throw new Error("Subscription storage is unavailable");

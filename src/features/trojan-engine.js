@@ -67,9 +67,10 @@ export async function createWorkerTrojanConfigs(env,hostname,expiresAt,count=3,o
     const credentialHash=sha224Hex(password);
     hashes.push(credentialHash);
     const configHost=hosts[i%hosts.length];
-    const candidate=cleanIps.length?cleanIps[i%cleanIps.length]:null;
-    // Use imported IPs only when explicitly verified to terminate on this Worker; otherwise pingable IPs may bypass the Worker tunnel.
-    const useCleanIp=String(env.CLEAN_IP_POOL_WORKER_COMPATIBLE||"") === "1" && Boolean(candidate);
+    const candidate=cleanIps.length?cleanIps[(i+3)%cleanIps.length]:null;
+    const verifiedRoute=Boolean(candidate?.verified===true&&candidate.targetHost===configHost&&Number(candidate.expiresAt)>Math.floor(Date.now()/1000));
+    const legacyRoute=String(env.CLEAN_IP_POOL_WORKER_COMPATIBLE||"")==="1"&&Boolean(candidate)&&candidate.verified!==true;
+    const useCleanIp=verifiedRoute||legacyRoute;
     const endpoint=useCleanIp?candidate.ip:configHost;
     const authority=endpoint.includes(":")?"["+endpoint+"]":endpoint;
     const q=new URLSearchParams({security:"tls",sni:configHost,type:"ws",host:configHost,path:PATH,fp:"chrome"});

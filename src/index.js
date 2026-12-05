@@ -1,4 +1,5 @@
 import { dispatchLegacyUpdate } from "./legacy-bot.js";
+import { handleRadarRequest } from "./features/radar.js";
 import { handleFeatureUpdate, afterLegacyDispatch } from "./features/bot-features.js";
 import { handleSpeedTestRequest } from "./web/speed-test.js";
 import { makeRequestId, normalizeError, reportError } from "./platform/errors.js";
@@ -254,6 +255,8 @@ async function notifyLimit(runtimeEnv,update,text) {
 
 async function handleRequest(request, env, ctx, requestId) {
   const url = new URL(request.url);
+  const radarResponse = await handleRadarRequest(request, env, url);
+  if (radarResponse) return radarResponse;
 
   // Isolated diagnostic route: bypass tunnel handlers and schema migrations.
   if (request.method === "GET" && url.pathname === "/__diag") {

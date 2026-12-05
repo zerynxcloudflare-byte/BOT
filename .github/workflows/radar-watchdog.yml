@@ -37,7 +37,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          if [ -z "${WORKER_HOST}" ]; then
+          if [ -z "${WORKER_HOST:-}" ]; then
             echo "::warning::WORKER_HOST could not be resolved; watchdog is paused."
             exit 0
           fi

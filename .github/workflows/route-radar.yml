@@ -76,7 +76,7 @@ jobs:
           echo "::add-mask::${TOKEN}"
           echo "token=${TOKEN}" >> "${GITHUB_OUTPUT}"
       - name: Publish verified route pool
-        if: ${{ inputs.dry_run != true }}
+        if: ${{ github.event_name != 'push' && inputs.dry_run != true }}
         env:
           OIDC_TOKEN: ${{ steps.oidc.outputs.token }}
         run: |

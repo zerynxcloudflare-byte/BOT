@@ -41,6 +41,11 @@ jobs:
             echo "::warning::WORKER_HOST could not be resolved; watchdog is paused."
             exit 0
           fi
+          STATUS_CODE="$(curl --silent --show-error --max-time 10 -o /dev/null -w "%{http_code}" "https://${WORKER_HOST}/api/radar/status" || true)"
+          if [ "${STATUS_CODE}" != "200" ]; then
+            echo "::warning::Radar API is not deployed/healthy (HTTP ${STATUS_CODE}); watchdog will not dispatch retries."
+            exit 0
+          fi
           REPO="${GITHUB_REPOSITORY}"
           RUNS="$(gh api "repos/${REPO}/actions/workflows/route-radar.yml/runs?branch=main&per_page=20")"
           ACTIVE="$(jq '[.workflow_runs[] | select(.head_branch == "main") | select(.status == "queued" or .status == "in_progress")] | length' <<< "${RUNS}")"

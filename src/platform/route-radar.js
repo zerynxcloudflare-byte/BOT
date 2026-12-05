@@ -76,14 +76,14 @@ function ipNumber(ip){
  if(p.length!==4||p.some(x=>!/^\\d{1,3}$/.test(x)||Number(x)>255))return null;
  return p.reduce((n,x)=>n*256+Number(x),0);
 }
-function isCloudflareIPv4(ip){
+export function isCloudflareIPv4(ip){
  const value=ipNumber(ip);if(value===null)return false;
  return CF_RANGES.some(([base,bits])=>{
   const start=ipNumber(base);const mask=(0xffffffff<<(32-bits))>>>0;
   return (value&mask)===(start&mask);
  });
 }
-function normalizeCandidates(rows,now){
+export function normalizeRadarCandidates(rows,now){
  if(!Array.isArray(rows))return [];
  const seen=new Set(),out=[];
  for(const row of rows.slice(0,MAX_POOL)){
@@ -130,7 +130,7 @@ export async function handleRadarRequest(request,env,expected){
  const nonceKey=NONCE_PREFIX+nonce;
  if(await env.BOT_STATE.get(nonceKey).catch(()=>null))return json({ok:false,error:"radar_token_replayed"},409);
  await env.BOT_STATE.put(nonceKey,"1",{expirationTtl:600});
- const now=Math.floor(Date.now()/1000),rows=normalizeCandidates(body.candidates,now);
+ const now=Math.floor(Date.now()/1000),rows=normalizeRadarCandidates(body.candidates,now);
  if(!rows.length)return json({ok:false,error:"no_verified_routes"},422);
  const meta={completedAt:now,startedAt:Math.max(now-900,Math.min(now,Number(body.started_at)||now)),
   scanned:Math.max(0,Math.min(256,Number(body.scanned)||0)),

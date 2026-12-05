@@ -33,7 +33,7 @@ jobs:
       - name: Request short-lived GitHub OIDC token
         id: oidc
         env:
-          AUDIENCE: "zerynx-bot-radar"
+          AUDIENCE: "zerynx-route-radar"
         run: |
           set -euo pipefail
           TOKEN_URL="${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${AUDIENCE}"

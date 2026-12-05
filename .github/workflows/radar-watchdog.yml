@@ -1,0 +1,51 @@
+name: ZERYNX Radar watchdog
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: zerynx-radar-watchdog
+  cancel-in-progress: false
+jobs:
+  watchdog:
+    runs-on: ubuntu-slim
+    timeout-minutes: 3
+    steps:
+      - name: Check Radar health and recover stale schedules
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WORKER_HOST: ${{ vars.WORKER_HOST }}
+        run: |
+          set -euo pipefail
+          if [ -z "${WORKER_HOST}" ]; then
+            echo "::warning::WORKER_HOST is not configured; no scan or recovery dispatch will run."
+            exit 0
+          fi
+          REPO="${GITHUB_REPOSITORY}"
+          RUNS="$(gh api "repos/${REPO}/actions/workflows/route-radar.yml/runs?branch=main&per_page=20")"
+          ACTIVE="$(jq '[.workflow_runs[] | select(.head_branch == "main") | select(.status == "queued" or .status == "in_progress")] | length' <<< "${RUNS}")"
+          if [ "${ACTIVE}" -gt 0 ]; then
+            echo "Radar run is already queued or running; no duplicate dispatch."
+            exit 0
+          fi
+          LAST_RUN_ID="$(jq -r '[.workflow_runs[] | select(.head_branch == "main")] | first | .id // empty' <<< "${RUNS}")"
+          LAST_RUN_TIME="$(jq -r '[.workflow_runs[] | select(.head_branch == "main")] | first | .updated_at // empty' <<< "${RUNS}")"
+          LAST_SCAN_OK=false
+          if [ -n "${LAST_RUN_ID}" ]; then
+            JOBS="$(gh api "repos/${REPO}/actions/runs/${LAST_RUN_ID}/jobs")"
+            LAST_SCAN_OK="$(jq -r '[.jobs[] | select(.name == "scan") | select(.conclusion == "success")] | length == 1' <<< "${JOBS}")"
+          fi
+          NOW="$(date -u +%s)"
+          if [ "${LAST_SCAN_OK}" = "true" ] && [ -n "${LAST_RUN_TIME}" ]; then
+            AGE="$((NOW - $(date -u -d "${LAST_RUN_TIME}" +%s)))"
+            if [ "${AGE}" -lt 2400 ]; then echo "Radar healthy: last successful scan is ${AGE}s old."; exit 0; fi
+          fi
+          if [ -n "${LAST_RUN_TIME}" ]; then
+            AGE="$((NOW - $(date -u -d "${LAST_RUN_TIME}" +%s)))"
+            if [ "${AGE}" -lt 1200 ]; then echo "Recent attempt (${AGE}s); waiting before retry."; exit 0; fi
+          fi
+          echo "No recent successful scan; dispatching one recovery run."
+          gh workflow run route-radar.yml --ref main

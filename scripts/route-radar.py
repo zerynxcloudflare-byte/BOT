@@ -97,7 +97,7 @@ async def load_sources():
  networks=[]
  for result in results[:6]:
   if not isinstance(result,Exception):networks.extend(parse_networks(result))
- if not networks:networks=parse_networks("\\n".join(FALLBACK_CIDRS))
+ if not networks:networks=parse_networks("\n".join(FALLBACK_CIDRS))
  proxy_pairs=[] if isinstance(results[6],Exception) else parse_ip_port_lines(results[6],"proxyip")
  domains=[]
  for result in results[7:]:
@@ -144,7 +144,7 @@ async def tls_connect(ip,port,host,ctx):
   return None
 async def check_worker_health(reader,writer,host,path):
  try:
-  writer.write((f"GET {path} HTTP/1.1\\r\\nHost: {host}\\r\\nConnection: close\\r\\nAccept: application/json\\r\\nAccept-Encoding: identity\\r\\nUser-Agent: {UA}\\r\\n\\r\\n").encode("ascii"))
+  writer.write((f"GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nUser-Agent: {UA}\r\n\r\n").encode("ascii"))
   await asyncio.wait_for(writer.drain(),timeout=DEEP_TIMEOUT)
   status=await asyncio.wait_for(reader.readline(),timeout=DEEP_TIMEOUT)
   parts=status.decode("ascii","replace").strip().split()
@@ -152,7 +152,7 @@ async def check_worker_health(reader,writer,host,path):
   total=0
   while True:
    line=await asyncio.wait_for(reader.readline(),timeout=DEEP_TIMEOUT);total+=len(line)
-   if not line or line in (b"\\r\\n",b"\\n") or total>8192:break
+   if not line or line in (b"\r\n",b"\n") or total>8192:break
   body=await asyncio.wait_for(reader.read(1024),timeout=DEEP_TIMEOUT)
   return b'"ok":true' in body.replace(b" ",b"")
  except Exception:return False

@@ -45,30 +45,36 @@ function validIp(value) {
   if(ip.includes(":") && /^[0-9a-f:]+$/i.test(ip) && ip.length<=45 && ip.split(":").length>=3) return ip;
   return null;
 }
-export async function cleanIpCandidates(env) {
-  const values=[];
+const RADAR_PORTS = new Set([443,8443,2053,2083,2087,2096]);
+export async function cleanIpCandidates(env, hostname = "") {
+  const host=String(hostname||env.VLESS_HOST||"").trim().toLowerCase(),now=Math.floor(Date.now()/1000),verified=[];
+  const radarPool=typeof env.BOT_STATE?.get==="function"?await env.BOT_STATE.get("ZERYNX_CLEAN_IP_POOL:"+host,"json").catch(()=>null):null;
+  for(const row of Array.isArray(radarPool)?radarPool:[]){
+    const ip=candidateIp(row?.ip),port=Number(row?.port);
+    if(!ip||row?.verified!==true||String(row?.targetHost||"").toLowerCase()!==host||Number(row?.expiresAt)<=now||
+      !RADAR_PORTS.has(port)||Number(row?.attempts)!==3||Number(row?.successes)<2)continue;
+    verified.push({ip,port,isp:"Cloudflare Edge",city:"",country:"",latency:Number(row?.latencyMs||9999),
+      score:Number(row?.score||0),verified:true,targetHost:host,expiresAt:Number(row.expiresAt)});
+  }
+  if(verified.length)return verified.sort((a,b)=>b.score-a.score||a.latency-b.latency).slice(0,64);
   const importedPool=typeof env.BOT_STATE?.get==="function"?await env.BOT_STATE.get("ZERYNX_CLEAN_IP_POOL").catch(()=>null):null;
-  let raw=String(importedPool||env.CLEAN_IP_POOL||env.CLEAN_IPS||"").trim();
-  if(raw.startsWith("[")) {
-    try {
-      const parsed=JSON.parse(raw);
-      for(const row of parsed) {
-        if(row && typeof row==="object" && row.enabled===false) continue;
-        const source=typeof row==="string"?row:row?.ip;
-        const ip=candidateIp(source),port=Number(row?.port)||candidatePort(source);
-        if(ip) values.push({ip,port:port>=1&&port<=65535?port:443,isp:String(row?.isp||"").slice(0,40),city:String(row?.city||"").slice(0,40),country:String(row?.country||"").slice(0,40),latency:Number(row?.latencyMs||row?.latency||9999)});
-      }
-    } catch {}
-  } else {
-    for(const entry of raw.split(/[\s,;]+/)) {
-      const fields=entry.split("|");
-      const ip=candidateIp(fields[0]);
-      const label=fields[1]||entry.split("#")[1]||"";
-      if(ip) values.push({ip,port:candidatePort(fields[0]),isp:String(label).slice(0,40),city:String(fields[3]||"").slice(0,40),country:String(fields[4]||"").slice(0,40),latency:Number(fields[2]||9999)});
+  const raw=String(importedPool||env.CLEAN_IP_POOL||env.CLEAN_IPS||"").trim(),values=[];
+  if(raw.startsWith("[")){
+    try{for(const row of JSON.parse(raw)){
+      if(row&&typeof row==="object"&&row.enabled===false)continue;
+      const source=typeof row==="string"?row:row?.ip,ip=candidateIp(source),rawPort=Number(row?.port)||candidatePort(source),port=RADAR_PORTS.has(rawPort)?rawPort:443;
+      if(ip)values.push({ip,port,isp:String(row?.isp||"").slice(0,40),city:String(row?.city||"").slice(0,40),
+        country:String(row?.country||"").slice(0,40),latency:Number(row?.latencyMs||row?.latency||9999),verified:false});
+    }}catch{}
+  }else{
+    for(const entry of raw.split(/[\s,;]+/)){
+      const fields=entry.split("|"),ip=candidateIp(fields[0]),rawPort=candidatePort(fields[0]),port=RADAR_PORTS.has(rawPort)?rawPort:443,label=fields[1]||entry.split("#")[1]||"";
+      if(ip)values.push({ip,port,isp:String(label).slice(0,40),city:String(fields[3]||"").slice(0,40),country:String(fields[4]||"").slice(0,40),latency:Number(fields[2]||9999),verified:false});
     }
   }
-  return values.sort((a,b)=>a.latency-b.latency);
+  return values.sort((a,b)=>a.latency-b.latency).slice(0,64);
 }
+
 export function getWorkerHostList(env, hostname) {
   const host=String(hostname||"").trim().toLowerCase();
   return [host,...String(env.VLESS_HOST_FALLBACKS||"").split(/[\s,;]+/).map(x=>x.trim().toLowerCase()).filter(x=>/^[a-z0-9.-]{1,253}$/.test(x)&&x!==host)];
@@ -80,7 +86,7 @@ export async function createWorkerVlessConfigs(env, hostname, expiresAt, count=5
   const hosts=getWorkerHostList(env,host);
   const configs=[];
   const credentialIds=[];
-  const cleanIps=await cleanIpCandidates(env);
+  const cleanIps=await cleanIpCandidates(env,host);
   for(let i=0;i<count;i++){
     const token=new Uint8Array(16);
     new DataView(token.buffer).setUint32(0,expiresAt,false);
@@ -89,8 +95,9 @@ export async function createWorkerVlessConfigs(env, hostname, expiresAt, count=5
     const configHost=hosts[i%hosts.length];
     const q=new URLSearchParams({encryption:"none",security:"tls",sni:configHost,type:"ws",host:configHost,path:PATH,fp:"chrome"});
     const candidate=cleanIps.length?cleanIps[i%cleanIps.length]:null;
-    // Use imported IPs only when explicitly verified to terminate on this Worker; otherwise pingable IPs may bypass the Worker tunnel.
-    const useCleanIp=String(env.CLEAN_IP_POOL_WORKER_COMPATIBLE||"") === "1" && Boolean(candidate);
+    const verifiedRoute=Boolean(candidate?.verified===true&&candidate.targetHost===configHost&&Number(candidate.expiresAt)>Math.floor(Date.now()/1000));
+    const legacyRoute=String(env.CLEAN_IP_POOL_WORKER_COMPATIBLE||"")==="1"&&Boolean(candidate)&&candidate.verified!==true;
+    const useCleanIp=verifiedRoute||legacyRoute;
     const endpoint=useCleanIp?candidate.ip:configHost;
     const authority=endpoint.includes(":")?"["+endpoint+"]":endpoint;
     credentialIds.push(hex(token));

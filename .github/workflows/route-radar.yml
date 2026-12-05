@@ -8,6 +8,11 @@ on:
         description: "Worker hostname override (optional; otherwise repository variable WORKER_HOST)"
         required: false
         type: string
+      dry_run:
+        description: "Scan and validate routes without publishing the pool"
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
   id-token: write
@@ -47,7 +52,11 @@ jobs:
           done
           echo "::error::Radar scan failed twice; previous pool was not replaced."
           exit 1
+      - name: Report Radar dry run (no pool publication)
+        if: ${{ inputs.dry_run == true }}
+        run: echo "Dry run completed; verified routes were not sent to the Worker."
       - name: Obtain short-lived GitHub OIDC token
+        if: ${{ inputs.dry_run != true }}
         id: oidc
         env:
           AUDIENCE: "zerynx-route-radar"
@@ -58,6 +67,7 @@ jobs:
           echo "::add-mask::${TOKEN}"
           echo "token=${TOKEN}" >> "${GITHUB_OUTPUT}"
       - name: Publish verified route pool
+        if: ${{ inputs.dry_run != true }}
         env:
           WORKER_HOST: ${{ inputs.worker_host || vars.WORKER_HOST }}
           OIDC_TOKEN: ${{ steps.oidc.outputs.token }}

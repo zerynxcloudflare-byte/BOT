@@ -50,11 +50,13 @@ export async function cleanIpCandidates(env, hostname = "") {
   const host=String(hostname||env.VLESS_HOST||"").trim().toLowerCase(),now=Math.floor(Date.now()/1000),verified=[];
   const radarPool=typeof env.BOT_STATE?.get==="function"?await env.BOT_STATE.get("ZERYNX_CLEAN_IP_POOL:"+host,"json").catch(()=>null):null;
   for(const row of Array.isArray(radarPool)?radarPool:[]){
-    const ip=candidateIp(row?.ip),port=Number(row?.port);
-    if(!ip||row?.verified!==true||String(row?.targetHost||"").toLowerCase()!==host||Number(row?.expiresAt)<=now||
-      !RADAR_PORTS.has(port)||Number(row?.attempts)!==3||Number(row?.successes)<2)continue;
+    const ip=candidateIp(row?.ip),port=Number(row?.port),expiresAt=Number(row?.expiresAt);
+    const attempts=Number(row?.attempts),successes=Number(row?.successes);
+    if(!ip||row?.verified!==true||String(row?.targetHost||"").toLowerCase()!==host||
+      !Number.isFinite(expiresAt)||expiresAt<=now||!RADAR_PORTS.has(port)||
+      attempts!==3||!Number.isInteger(successes)||successes<2||successes>attempts)continue;
     verified.push({ip,port,isp:"Cloudflare Edge",city:"",country:"",latency:Number(row?.latencyMs||9999),
-      score:Number(row?.score||0),verified:true,targetHost:host,expiresAt:Number(row.expiresAt)});
+      score:Number(row?.score||0),verified:true,targetHost:host,expiresAt});
   }
   if(verified.length)return verified.sort((a,b)=>b.score-a.score||a.latency-b.latency).slice(0,64);
   const importedPool=typeof env.BOT_STATE?.get==="function"?await env.BOT_STATE.get("ZERYNX_CLEAN_IP_POOL").catch(()=>null):null;

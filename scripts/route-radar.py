@@ -66,6 +66,11 @@ def parse_ip_port_lines(text,source):
    if ip.version==4 and ip.is_global and supported_port(port):out.append((str(ip),port,source))
   except ValueError:pass
  return out
+
+def parse_ip_lines(text):
+ # Compatibility helper for unit tests and external tooling: plain public IPv4 seeds.
+ return list(dict.fromkeys(ip for ip,port,_source in parse_ip_port_lines(text,\"seed\") if port==443))
+
 def parse_domains(text):
  out=[]
  for line in str(text or "").splitlines():

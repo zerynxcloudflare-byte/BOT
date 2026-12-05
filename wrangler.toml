@@ -21,6 +21,7 @@ binding = "BOT_STATE"
 id = "d474379e9460412daef0785ad179d21b"
 
 [vars]
+CLEAN_IP_POOL_WORKER_COMPATIBLE = "1"
 VLESS_HOST = "bot.i-am-no-one.workers.dev"
 
 [triggers]

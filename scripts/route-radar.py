@@ -69,7 +69,7 @@ def parse_ip_port_lines(text,source):
 
 def parse_ip_lines(text):
  # Compatibility helper for unit tests and external tooling: plain public IPv4 seeds.
- return list(dict.fromkeys(ip for ip,port,_source in parse_ip_port_lines(text,\"seed\") if port==443))
+ return list(dict.fromkeys(ip for ip,port,_source in parse_ip_port_lines(text, "seed") if port==443))
 
 def parse_domains(text):
  out=[]

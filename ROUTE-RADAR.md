@@ -10,6 +10,6 @@ This repository's scheduled GitHub Action performs all scanning outside the requ
 - GitHub OIDC tokens are short-lived and restricted to this repository's `main` branch and exact workflow. No static publishing secret is stored.
 - A failed or empty scan never replaces the last known-good pool.
 
-The schedule runs every 15 minutes. The destination resolves in this order: manual `worker_host` override, repository Actions variable `WORKER_HOST`, then `vars.VLESS_HOST` in `wrangler.toml`. The watchdog uses the repository variable or the Wrangler fallback. If neither exists, Radar fails preflight and recovery stays paused. Set `dry_run=true` to perform the full TCP/TLS/Worker-health scan while skipping OIDC issuance and pool publication.
+The bot Radar schedule runs every 30 minutes; its watchdog checks for stale scans hourly. The destination resolves in this order: manual `worker_host` override, repository Actions variable `WORKER_HOST`, then `vars.VLESS_HOST` in `wrangler.toml`. The watchdog uses the repository variable or the Wrangler fallback. If neither exists, Radar fails preflight and recovery stays paused. Set `dry_run=true` to perform the full TCP/TLS/Worker-health scan while skipping OIDC issuance and pool publication.
 
 Client-side URL-test groups then measure route latency from each user's own network and select a suitable route. GitHub runner latency is a global screening signal, not a promise of per-ISP latency.

@@ -34,7 +34,10 @@ test("subscription exports valid Clash and sing-box client formats", async () =>
   const sing=await handleSubscriptionRequest(request("sing-box"),env(saved));
   assert.equal(sing.status,200);
   const parsed=await sing.json();
-  assert.equal(parsed.outbounds.length,6);
+  assert.equal(parsed.outbounds.length,configs.length+3);
+   assert.ok(parsed.outbounds.some(x=>x.type==="urltest"&&x.tag==="ZERYNX-AUTO"));
+   assert.ok(parsed.outbounds.some(x=>x.type==="direct"));
+   assert.ok(parsed.outbounds.some(x=>x.type==="block"));
   assert.equal(parsed.outbounds[0].type,"vless");
 });
 

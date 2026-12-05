@@ -1,5 +1,10 @@
 name: ZERYNX Bot route radar
 on:
+  push:
+    branches: ["zerynx/radar-and-runtime-hardening-20261205"]
+    paths:
+      - "scripts/route-radar.py"
+      - ".github/workflows/route-radar.yml"
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
@@ -57,10 +62,10 @@ jobs:
           echo "::error::Radar scan failed twice; previous pool was not replaced."
           exit 1
       - name: Report Radar dry run (no pool publication)
-        if: ${{ inputs.dry_run == true }}
+        if: ${{ github.event_name == 'push' || inputs.dry_run == true }}
         run: echo "Dry run completed; verified routes were not sent to the Worker."
       - name: Obtain short-lived GitHub OIDC token
-        if: ${{ inputs.dry_run != true }}
+        if: ${{ github.event_name != 'push' && inputs.dry_run != true }}
         id: oidc
         env:
           AUDIENCE: "zerynx-route-radar"

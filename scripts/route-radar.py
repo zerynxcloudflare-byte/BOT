@@ -22,6 +22,12 @@ FALLBACK_CIDRS=("173.245.48.0/20","103.21.244.0/22","103.22.200.0/22","103.31.4.
  "141.101.64.0/18","108.162.192.0/18","190.93.240.0/20","188.114.96.0/20",
  "197.234.240.0/22","198.41.128.0/17","162.158.0.0/15","104.16.0.0/13",
  "104.24.0.0/14","172.64.0.0/13","131.0.72.0/22")
+CLOUDFLARE_NETWORKS=tuple(ipaddress.ip_network(value) for value in FALLBACK_CIDRS)
+def is_cloudflare_edge_ip(value):
+ try:
+  address=ipaddress.ip_address(str(value).strip())
+  return address.version==4 and any(address in network for network in CLOUDFLARE_NETWORKS)
+ except ValueError:return False
 def valid_host(host):
  host=str(host or "").strip()
  if not host or len(host)>253:return False
@@ -66,6 +72,11 @@ def parse_ip_port_lines(text,source):
    if ip.version==4 and ip.is_global and supported_port(port):out.append((str(ip),port,source))
   except ValueError:pass
  return out
+
+def parse_ip_lines(text):
+ # Compatibility helper for unit tests and external tooling: plain public IPv4 seeds.
+ return list(dict.fromkeys(ip for ip,port,_source in parse_ip_port_lines(text, "seed") if port==443))
+
 def parse_domains(text):
  out=[]
  for line in str(text or "").splitlines():
@@ -99,24 +110,30 @@ async def load_sources():
   if not isinstance(result,Exception):networks.extend(parse_networks(result))
  if not networks:networks=parse_networks("\n".join(FALLBACK_CIDRS))
  proxy_pairs=[] if isinstance(results[6],Exception) else parse_ip_port_lines(results[6],"proxyip")
+ proxy_pairs=[row for row in proxy_pairs if is_cloudflare_edge_ip(row[0])]
  domains=[]
  for result in results[7:]:
   if not isinstance(result,Exception):domains.extend(parse_domains(result))
  sem=asyncio.Semaphore(16)
  resolved=await asyncio.gather(*(resolve_domain(domain,sem) for domain in list(dict.fromkeys(domains))[:100]))
- domain_pairs=[(ip,443,"domain") for group in resolved for ip in group]
+ domain_pairs=[(ip,443,"domain") for group in resolved for ip in group if is_cloudflare_edge_ip(ip)]
  return tuple(networks),proxy_pairs[:160],domain_pairs[:160]
 def sample_ips(networks,count):
- usable=[n for n in networks if n.num_addresses>2]
+ usable=[]
+ for net in networks:
+  if net.version!=4:continue
+  for edge in CLOUDFLARE_NETWORKS:
+   if not net.overlaps(edge):continue
+   low=max(int(net.network_address),int(edge.network_address))+1
+   high=min(int(net.broadcast_address),int(edge.broadcast_address))-1
+   if high>=low:usable.append((low,high))
  if not usable:return []
  rng=random.SystemRandom();out=[];seen=set()
- for _ in range(count*12):
+ for _ in range(count*24):
   if len(out)>=count:break
-  net=rng.choice(usable)
-  ip=str(net.network_address+rng.randrange(1,net.num_addresses-1))
-  try:
-   if not ipaddress.ip_address(ip).is_global or ip in seen:continue
-  except ValueError:continue
+  low,high=rng.choice(usable)
+  ip=str(ipaddress.IPv4Address(rng.randint(low,high)))
+  if ip in seen:continue
   seen.add(ip);out.append(ip)
  return out
 async def tcp_probe(ip,port,source,sem):

@@ -47,6 +47,22 @@ jobs:
             exit 1
           fi
           echo "WORKER_HOST=${HOST}" >> "${GITHUB_ENV}"
+      - name: Preflight Radar status endpoint before publishing
+        env:
+          WORKER_HOST: ${{ vars.WORKER_HOST }}
+        run: |
+          set -euo pipefail
+          if [ -z "${WORKER_HOST:-}" ]; then
+            WORKER_HOST="$(python3 -c 'import tomllib; print(tomllib.load(open("wrangler.toml", "rb")).get("vars", {}).get("VLESS_HOST", ""))')"
+          fi
+          test -n "${WORKER_HOST}"
+          CODE="$(curl --silent --show-error --max-time 10 -o radar-status.json -w "%{http_code}" "https://${WORKER_HOST}/api/radar/status")"
+          echo "Radar status endpoint HTTP ${CODE}"
+          cat radar-status.json
+          if [ "${CODE}" != "200" ]; then
+            echo "::error::Radar status endpoint is not ready; ingest will not be attempted."
+            exit 1
+          fi
       - name: Run bounded multi-port TCP, TLS and Worker health radar
         env:
           HEALTH_PATH: /

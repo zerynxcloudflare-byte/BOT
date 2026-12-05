@@ -1,7 +1,7 @@
 name: ZERYNX Bot route radar
 on:
   push:
-    branches: ["zerynx/radar-and-runtime-hardening-20261205"]
+    branches: [main, "zerynx/radar-and-runtime-hardening-20261205"]
     paths:
       - "scripts/route-radar.py"
       - ".github/workflows/route-radar.yml"

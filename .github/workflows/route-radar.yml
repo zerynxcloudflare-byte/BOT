@@ -25,21 +25,25 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-      - name: Validate destination before scanning
-        env:
-          WORKER_HOST: ${{ inputs.worker_host || vars.WORKER_HOST }}
-        run: |
-          set -euo pipefail
-          if [ -z "${WORKER_HOST}" ]; then
-            echo "::error::Set repository variable WORKER_HOST to the exact deployed Worker hostname."
-            exit 1
-          fi
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Resolve destination from input, repository variable, or wrangler.toml
+        env:
+          WORKER_HOST_OVERRIDE: ${{ inputs.worker_host || vars.WORKER_HOST }}
+        run: |
+          set -euo pipefail
+          HOST="${WORKER_HOST_OVERRIDE}"
+          if [ -z "${HOST}" ]; then
+            HOST="$(python3 -c 'import tomllib; print(tomllib.load(open("wrangler.toml", "rb")).get("vars", {}).get("VLESS_HOST", ""))')"
+          fi
+          if [ -z "${HOST}" ]; then
+            echo "::error::Set WORKER_HOST; wrangler.toml has no VLESS_HOST fallback."
+            exit 1
+          fi
+          echo "WORKER_HOST=${HOST}" >> "${GITHUB_ENV}"
       - name: Run bounded multi-port TCP, TLS and Worker health radar
         env:
-          WORKER_HOST: ${{ inputs.worker_host || vars.WORKER_HOST }}
           HEALTH_PATH: /
           GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
@@ -69,7 +73,6 @@ jobs:
       - name: Publish verified route pool
         if: ${{ inputs.dry_run != true }}
         env:
-          WORKER_HOST: ${{ inputs.worker_host || vars.WORKER_HOST }}
           OIDC_TOKEN: ${{ steps.oidc.outputs.token }}
         run: |
           set -euo pipefail

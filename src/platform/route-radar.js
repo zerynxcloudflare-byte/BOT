@@ -55,7 +55,7 @@ async function verifyOidc(token,expected){
 async function readJsonBounded(request){
  if((request.headers.get("content-type")||"").split(";",1)[0].trim().toLowerCase()!=="application/json")return {error:"json_content_type_required",status:415};
  const length=request.headers.get("content-length");
- if(length!==null&&(!/^\\d+$/.test(length)||Number(length)>MAX_BODY))return {error:"payload_too_large",status:413};
+ if(length!==null&&(!/^\d+$/.test(length)||Number(length)>MAX_BODY))return {error:"payload_too_large",status:413};
  if(!request.body)return {error:"empty_body",status:400};
  const reader=request.body.getReader(),chunks=[];let total=0;
  try{
@@ -73,7 +73,7 @@ const CF_RANGES=[
 ];
 function ipNumber(ip){
  const p=String(ip||"").split(".");
- if(p.length!==4||p.some(x=>!/^\\d{1,3}$/.test(x)||Number(x)>255))return null;
+ if(p.length!==4||p.some(x=>!/^\d{1,3}$/.test(x)||Number(x)>255))return null;
  return p.reduce((n,x)=>n*256+Number(x),0);
 }
 export function isCloudflareIPv4(ip){
@@ -86,20 +86,26 @@ export function isCloudflareIPv4(ip){
 export function normalizeRadarCandidates(rows,now){
  if(!Array.isArray(rows))return [];
  const seen=new Set(),out=[];
+ const allowedPorts=new Set([443,8443,2053,2083,2087,2096]);
  for(const row of rows.slice(0,MAX_POOL)){
-  const ip=String(row?.ip||"").trim(),latency=Number(row?.latency_ms),score=Number(row?.score);
-  const success=Number(row?.success_rate??1),probes=Number(row?.probe_count??3);
-  if(!isCloudflareIPv4(ip)||seen.has(ip)||row?.healthy!==true||
-     !Number.isFinite(latency)||latency<1||latency>8000||
-     !Number.isFinite(score)||score<0||score>1000||
-     !Number.isFinite(success)||success<0.66||success>1||
-     !Number.isInteger(probes)||probes<3||probes>3)continue;
-  seen.add(ip);
-  out.push({ip,port:443,latencyMs:Math.round(latency),latency:Math.round(latency),
-   score:Math.round(score),successRate:success,checkedAt:now,source:"github-actions-radar",healthy:true});
+  const ip=String(row?.ip||"").trim(),port=Number(row?.port||443);
+  const latency=Number(row?.latency_ms),successes=Number(row?.successes??row?.probe_count??0);
+  const attempts=Number(row?.attempts??row?.probe_count??3);
+  const success=attempts>0?successes/attempts:Number(row?.success_rate??0);
+  if(!isCloudflareIPv4(ip)||!allowedPorts.has(port)||seen.has(ip+":"+port)||
+     row?.healthy!==true||!Number.isFinite(latency)||latency<1||latency>8000||
+     !Number.isInteger(attempts)||attempts!==3||!Number.isInteger(successes)||successes<2||successes>3||
+     !Number.isFinite(success)||success<2/3||success>1)continue;
+  const supplied=Number(row?.score);
+  const score=Number.isFinite(supplied)?Math.max(0,Math.min(1000,Math.round(supplied))):
+   Math.max(0,Math.min(1000,Math.round(1000-latency*.65+(success-2/3)*180)));
+  seen.add(ip+":"+port);
+  out.push({ip,port,latencyMs:Math.round(latency),latency:Math.round(latency),
+   score,successRate:success,checkedAt:now,source:"github-actions-radar",healthy:true});
  }
  return out.sort((a,b)=>b.score-a.score||a.latencyMs-b.latencyMs).slice(0,MAX_POOL);
 }
+
 function json(data,status=200){
  return new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
 }
@@ -123,7 +129,7 @@ export async function handleRadarRequest(request,env,expected){
  if(!body||typeof body!=="object"||Array.isArray(body)||!Array.isArray(body.candidates)||body.candidates.length>MAX_POOL)
   return json({ok:false,error:"invalid_radar_payload"},400);
  let claims;
- try{claims=await verifyOidc((request.headers.get("authorization")||"").replace(/^Bearer\\s+/i,""),expected);}
+ try{claims=await verifyOidc((request.headers.get("authorization")||"").replace(/^Bearer\s+/i,""),expected);}
  catch(error){return json({ok:false,error:"radar_unauthorized",reason:String(error?.message||error).slice(0,100)},401);}
  const nonce=String(claims.jti||"");
  if(!nonce||nonce.length>200)return json({ok:false,error:"invalid_radar_token"},401);
@@ -133,8 +139,8 @@ export async function handleRadarRequest(request,env,expected){
  const now=Math.floor(Date.now()/1000),rows=normalizeRadarCandidates(body.candidates,now);
  if(!rows.length)return json({ok:false,error:"no_verified_routes"},422);
  const meta={completedAt:now,startedAt:Math.max(now-900,Math.min(now,Number(body.started_at)||now)),
-  scanned:Math.max(0,Math.min(256,Number(body.scanned)||0)),
-  tcpReachable:Math.max(0,Math.min(256,Number(body.tcp_reachable)||0)),
+  scanned:Math.max(0,Math.min(2000,Number(body.scanned)||0)),
+  tcpReachable:Math.max(0,Math.min(2000,Number(body.tcp_reachable)||0)),
   healthy:rows.length,expiresIn:POOL_TTL,source:"github-actions-radar"};
  await Promise.all([
   env.BOT_STATE.put(POOL_KEY,JSON.stringify(rows),{expirationTtl:POOL_TTL}),

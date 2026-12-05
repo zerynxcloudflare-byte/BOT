@@ -20,25 +20,30 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Scan Cloudflare edge routes from the GitHub runner
         env:
-          WORKER_HOST: \${{ inputs.worker_host || 'bot.i-am-no-one.workers.dev' }}
+          WORKER_HOST: ${{ inputs.worker_host || vars.WORKER_HOST || 'bot.i-am-no-one.workers.dev' }}
           HEALTH_PATH: /
-          GITHUB_RUN_ID: \${{ github.run_id }}
-          GITHUB_RUN_ATTEMPT: \${{ github.run_attempt }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
         run: python3 scripts/route-radar.py
       - name: Request short-lived GitHub OIDC token
         id: oidc
+        env:
+          AUDIENCE: "zerynx-bot-radar"
         run: |
           set -euo pipefail
-          TOKEN_URL="\${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=zerynx-route-radar"
-          TOKEN="$(curl -fsS -H "Authorization: bearer \${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "$TOKEN_URL" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')"
-          echo "::add-mask::\$TOKEN"
-          echo "token=\$TOKEN" >> "\$GITHUB_OUTPUT"
+          TOKEN_URL="${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${AUDIENCE}"
+          TOKEN="$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "${TOKEN_URL}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')"
+          echo "::add-mask::${TOKEN}"
+          echo "token=${TOKEN}" >> "$GITHUB_OUTPUT"
       - name: Publish verified route pool to this Worker
         env:
-          WORKER_HOST: \${{ inputs.worker_host || 'bot.i-am-no-one.workers.dev' }}
-          OIDC_TOKEN: \${{ steps.oidc.outputs.token }}
+          WORKER_HOST: ${{ inputs.worker_host || vars.WORKER_HOST || 'bot.i-am-no-one.workers.dev' }}
+          OIDC_TOKEN: ${{ steps.oidc.outputs.token }}
         run: |
           set -euo pipefail
-          curl --fail-with-body --silent --show-error --max-time 15 -X POST "https://\$WORKER_HOST/api/radar/ingest" -H "Authorization: Bearer \$OIDC_TOKEN" -H "Content-Type: application/json" --data-binary @radar-results.json
+          curl --fail-with-body --silent --show-error --max-time 15 -X POST "https://${WORKER_HOST}/api/radar/ingest" -H "Authorization: Bearer ${OIDC_TOKEN}" -H "Content-Type: application/json" --data-binary @radar-results.json
